@@ -1,0 +1,26 @@
+{
+  "name": "@acfb/acf-compiler",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "theme:build": "tsx src/build-theme.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@acfb/design-spec": "workspace:^",
+    "@tailwindcss/cli": "^4.3.5",
+    "lucide-react": "^1.79.0",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "tailwindcss": "4.3.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/react": "^19",
+    "@types/react-dom": "^19"
+  }
+}

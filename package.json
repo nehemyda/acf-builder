@@ -8,12 +8,14 @@
     "typecheck": "turbo run typecheck",
     "infra:up": "docker compose -f infra/docker-compose.yml --env-file .env up -d",
     "infra:down": "docker compose -f infra/docker-compose.yml --env-file .env down",
-    "infra:logs": "docker compose -f infra/docker-compose.yml logs -f",
+    "infra:logs": "docker compose -f infra/docker-compose.yml --env-file .env logs -f",
     "temporal": "temporal server start-dev --db-filename data/temporal.db --ui-port 8233",
     "db:generate": "pnpm --filter @acfb/db generate",
     "db:migrate": "pnpm --filter @acfb/db migrate",
     "db:seed": "pnpm --filter @acfb/web seed",
-    "db:studio": "pnpm --filter @acfb/db studio"
+    "db:studio": "pnpm --filter @acfb/db studio",
+    "theme:build": "pnpm --filter @acfb/acf-compiler theme:build",
+    "parity": "pnpm --filter @acfb/worker exec tsx --env-file=../../.env scripts/parity.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.7",

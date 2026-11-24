@@ -1,0 +1,23 @@
+{
+  "name": "acfb/wp-plugins",
+  "description": "Plugin stack installed on every ACF Builder site (docs/06 §5). Installed by the worker into data/wp-plugins.",
+  "type": "project",
+  "repositories": [
+    { "type": "composer", "url": "https://wpackagist.org", "only": ["wpackagist-plugin/*"] },
+    { "type": "composer", "url": "https://connect.advancedcustomfields.com" }
+  ],
+  "require": {
+    "composer/installers": "^2.3",
+    "wpengine/advanced-custom-fields-pro": "*",
+    "wpackagist-plugin/seo-by-rank-math": "*",
+    "wpackagist-plugin/safe-svg": "*"
+  },
+  "extra": {
+    "installer-paths": { "plugins/{$name}/": ["type:wordpress-plugin"] }
+  },
+  "config": {
+    "allow-plugins": { "composer/installers": true },
+    "sort-packages": true
+  },
+  "minimum-stability": "stable"
+}

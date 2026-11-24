@@ -1,0 +1,206 @@
+"use client";
+
+import { useEffect, useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { Camera, CheckCircle2, Copy, ExternalLink, Eye, Globe, History, Loader2, RefreshCw, RotateCcw, XCircle } from "lucide-react";
+import type { ProjectStatus } from "@acfb/shared";
+import { restoreSiteSnapshot, revealWpPassword, takeManualSnapshot } from "@/app/admin/site-actions";
+import { staffTransition } from "@/app/admin/actions";
+import { Badge, Button, Card } from "@/components/ui";
+import { cn, timeAgo } from "@/lib/utils";
+
+interface Props {
+  projectId: string;
+  status: ProjectStatus;
+  admin: boolean;
+  failure: string | null;
+  site: { slug: string; status: string; wpAdminUser: string; repo: string } | null;
+  env: { url: string; currentStep: string | null; steps: string[]; themeCommit: string | null; wpVersion: string | null; phpVersion: string | null; lastBuiltAt: string | null } | null;
+  deployments: { id: string; status: string; trigger: string; error: string | null; toCommit: string | null; createdAt: string }[];
+  snapshots: { id: string; reason: string; note: string | null; themeCommit: string | null; sizeBytes: number | null; createdAt: string }[];
+}
+
+const STEPS: [string, string][] = [
+  ["db", "Database"],
+  ["container", "WordPress container"],
+  ["wp_install", "WordPress installed"],
+  ["plugins", "ACF Pro + plugins"],
+  ["theme", "Theme deployed"],
+  ["content", "Pages & ACF content"],
+];
+
+const REASON: Record<string, string> = {
+  provisioned: "After provisioning",
+  built: "After build",
+  pre_build: "Before build",
+  pre_restore: "Before restore",
+  pre_agent: "Before AI edit",
+  launch: "Launch",
+  nightly: "Nightly",
+  manual: "Manual",
+};
+
+const fmtSize = (b: number | null) => (b ? (b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.round(b / 1e3)} KB`) : "");
+
+export function SiteControls({ projectId, status, admin, failure, site, env, deployments, snapshots }: Props) {
+  const router = useRouter();
+  const [busy, start] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  const [password, setPassword] = useState<string | null>(null);
+  const [confirmRestore, setConfirmRestore] = useState<string | null>(null);
+  const working = status === "provisioning" || status === "building" || Boolean(env?.currentStep);
+
+  useEffect(() => {
+    if (!working) return;
+    const t = setInterval(() => router.refresh(), 3000);
+    return () => clearInterval(t);
+  }, [working, router]);
+
+  const run = (fn: () => Promise<{ ok: boolean; error?: string }>, after?: () => void) =>
+    start(async () => {
+      setError(null);
+      const r = await fn();
+      if (!r.ok) return setError(r.error ?? "Failed");
+      after?.();
+      router.refresh();
+    });
+
+  const lastDeploy = deployments[0];
+
+  return (
+    <Card className="space-y-4 p-5">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2 font-semibold">
+          <Globe size={18} className="text-primary" /> WordPress site
+        </div>
+        {site && <Badge tone={site.status === "ready" ? "success" : site.status === "error" ? "danger" : "primary"}>{site.status}</Badge>}
+      </div>
+
+      {working && (
+        <div className="flex items-center gap-2 rounded-lg bg-primary-soft px-3 py-2 text-sm text-primary">
+          <Loader2 size={14} className="animate-spin" /> {env?.currentStep ?? (status === "provisioning" ? "Provisioning…" : "Building…")}
+        </div>
+      )}
+
+      {(status === "provisioning" || status === "building" || status === "build_failed") && (
+        <ol className="space-y-1 text-sm">
+          {STEPS.map(([k, label]) => {
+            const done = env?.steps.includes(k);
+            return (
+              <li key={k} className={cn("flex items-center gap-2", done ? "text-foreground" : "text-muted")}>
+                {done ? <CheckCircle2 size={14} className="text-success" /> : <span className="ml-0.5 h-3 w-3 rounded-full border border-border" />} {label}
+              </li>
+            );
+          })}
+        </ol>
+      )}
+
+      {status === "build_failed" && (
+        <div className="space-y-2 rounded-lg border border-danger/30 bg-danger/5 p-3 text-sm">
+          <div className="flex items-center gap-2 font-medium text-danger">
+            <XCircle size={14} /> Build failed
+          </div>
+          <p className="break-words text-xs">{failure ?? lastDeploy?.error ?? "See History for the error."}</p>
+          {admin && (
+            <Button size="sm" disabled={busy} onClick={() => run(() => staffTransition({ projectId, to: "provisioning" }))}>
+              <RefreshCw size={14} /> Retry build
+            </Button>
+          )}
+        </div>
+      )}
+
+      {admin && (status === "qa" || status === "qa_failed") && (
+        <Button size="sm" variant="secondary" disabled={busy || working} onClick={() => run(() => staffTransition({ projectId, to: "building" }))}>
+          <RefreshCw size={14} /> Rebuild site
+        </Button>
+      )}
+
+      {site && env && (
+        <div className="space-y-3 text-sm">
+          <div>
+            <div className="text-xs text-muted">Staging</div>
+            <a href={env.url} target="_blank" rel="noreferrer" className="flex items-center gap-1 break-all font-medium text-primary hover:underline">
+              {env.url.replace(/^https?:\/\//, "")} <ExternalLink size={12} />
+            </a>
+          </div>
+          {admin && (
+            <div className="rounded-lg bg-background p-3">
+              <div className="mb-1 flex items-center justify-between text-xs text-muted">
+                <span>WordPress admin</span>
+                <a href={`${env.url}/wp-admin/`} target="_blank" rel="noreferrer" className="text-primary hover:underline">
+                  Open wp-admin
+                </a>
+              </div>
+              <div className="font-mono text-xs">
+                User: {site.wpAdminUser}
+                <br />
+                Password:{" "}
+                {password ? (
+                  <>
+                    {password}{" "}
+                    <button className="inline-flex align-middle text-muted hover:text-foreground cursor-pointer" title="Copy" onClick={() => navigator.clipboard.writeText(password)}>
+                      <Copy size={12} />
+                    </button>
+                  </>
+                ) : (
+                  <button className="inline-flex items-center gap-1 text-primary hover:underline cursor-pointer" onClick={() => run(async () => { const r = await revealWpPassword(projectId); if (r.ok) setPassword(r.password); return r; })}>
+                    <Eye size={12} /> Show (logged)
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-1 text-xs text-muted">
+            <span>WordPress {env.wpVersion ?? "—"}</span>
+            <span>PHP {env.phpVersion ?? "—"}</span>
+            <span>Theme {env.themeCommit?.slice(0, 7) ?? "—"}</span>
+            <span>{env.lastBuiltAt ? `Built ${timeAgo(env.lastBuiltAt)}` : "Not built yet"}</span>
+          </div>
+        </div>
+      )}
+
+      {snapshots.length > 0 && (
+        <div className="border-t border-border pt-3">
+          <div className="mb-2 flex items-center justify-between">
+            <div className="flex items-center gap-1.5 text-sm font-medium">
+              <History size={14} /> Snapshots
+            </div>
+            {admin && (
+              <Button size="sm" variant="ghost" disabled={busy || working} onClick={() => run(() => takeManualSnapshot(projectId))}>
+                <Camera size={14} /> Take
+              </Button>
+            )}
+          </div>
+          <ul className="max-h-64 space-y-1.5 overflow-y-auto text-xs">
+            {snapshots.map((s) => (
+              <li key={s.id} className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 hover:bg-background">
+                <div className="min-w-0">
+                  <div className="font-medium">{REASON[s.reason] ?? s.reason}</div>
+                  <div className="truncate text-muted">
+                    {timeAgo(s.createdAt)} {fmtSize(s.sizeBytes) && `· ${fmtSize(s.sizeBytes)}`} {s.note && `· ${s.note}`}
+                  </div>
+                </div>
+                {admin &&
+                  (confirmRestore === s.id ? (
+                    <span className="flex shrink-0 gap-1">
+                      <Button size="sm" variant="danger" disabled={busy || working} onClick={() => run(() => restoreSiteSnapshot(projectId, s.id), () => setConfirmRestore(null))}>
+                        Restore
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => setConfirmRestore(null)}>
+                        No
+                      </Button>
+                    </span>
+                  ) : (
+                    <button className="flex shrink-0 items-center gap-1 text-muted hover:text-foreground cursor-pointer disabled:opacity-40" disabled={working} onClick={() => setConfirmRestore(s.id)} title="Restore this snapshot (current state is snapshotted first)">
+                      <RotateCcw size={12} /> Restore
+                    </button>
+                  ))}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {error && <p className="text-sm text-danger">{error}</p>}
+    </Card>
+  );
+}

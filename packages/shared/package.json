@@ -7,7 +7,8 @@
     ".": "./src/index.ts",
     "./workflow": "./src/workflow.ts",
     "./roles": "./src/roles.ts",
-    "./sign": "./src/sign.ts"
+    "./sign": "./src/sign.ts",
+    "./secret": "./src/secret.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

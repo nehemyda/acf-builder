@@ -1,0 +1,4 @@
+/* Compiled by `pnpm theme:build` → assets/theme.css. Same Tailwind setup as the preview. */
+@import "tailwindcss";
+@source "../*.php";
+@source "../inc/*.php";

@@ -90,7 +90,11 @@ function noteFor(p: ProjectRow, from: ProjectStatus, req: TransitionRequest): No
     case "design_revision":
       return { audience: "staff", title: `Client requested design changes: ${p.name}`, body: `Revision round ${p.revisionRound} of ${p.revisionLimit}.`, path: `/preview/${p.id}` };
     case "design_approved":
-      return { audience: "staff", title: `Design approved by client: ${p.name}`, body: `"${p.name}" is approved and ready to build.`, path: `/admin/projects/${p.id}` };
+      return { audience: "staff", title: `Design approved by client: ${p.name}`, body: `"${p.name}" is approved. Building the WordPress site now.`, path: `/admin/projects/${p.id}` };
+    case "build_failed":
+      return { audience: "staff", title: `Site build failed: ${p.name}`, body: typeof req.meta?.error === "string" ? req.meta.error : "See the project for details.", path: `/admin/projects/${p.id}` };
+    case "qa":
+      return { audience: "staff", title: `WordPress site built: ${p.name}`, body: `The staging site for "${p.name}" is built from the approved design and ready to check.`, path: `/admin/projects/${p.id}` };
     default:
       return null;
   }
@@ -128,3 +132,4 @@ async function notifyForTransition(p: ProjectRow, from: ProjectStatus, req: Tran
     }
   }
 }
+export * from "./sites/activities";

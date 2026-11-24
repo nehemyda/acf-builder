@@ -65,3 +65,9 @@ function unwrapTemporalError(err: unknown): Error {
   }
   return new Error(msg);
 }
+
+/** Starts a one-off workflow (snapshot / restore) on the main task queue. */
+export async function startWorkflow(type: string, workflowId: string, arg: unknown) {
+  const client = await getClient();
+  await client.workflow.start(type, { taskQueue: TASK_QUEUE, workflowId, args: [arg] });
+}

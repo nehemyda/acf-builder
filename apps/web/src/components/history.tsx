@@ -22,6 +22,10 @@ export function describeAudit(action: string, after: unknown, meta: unknown): st
     return `${kind} v${a.version ?? "?"} created`;
   }
   if (action === "project.revision_round_granted") return "Extra revision round granted";
+  if (action === "site.created") return "WordPress site created";
+  if (action === "site.credentials_viewed") return "WordPress password viewed";
+  if (action === "snapshot.created") return "Manual snapshot taken";
+  if (action === "snapshot.restored") return "Snapshot restored";
   return ACTION_LABELS[action] ?? action;
 }
 

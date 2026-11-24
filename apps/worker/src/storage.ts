@@ -17,13 +17,17 @@ export const s3 = new S3Client({
   credentials: { accessKeyId: need("S3_ACCESS_KEY"), secretAccessKey: need("S3_SECRET_KEY") },
 });
 
-let ready: Promise<void> | undefined;
-function ensureBucket() {
-  ready ??= s3
-    .send(new HeadBucketCommand({ Bucket: BUCKET }))
-    .then(() => undefined)
-    .catch(() => s3.send(new CreateBucketCommand({ Bucket: BUCKET })).then(() => undefined));
-  return ready;
+const ready = new Map<string, Promise<void>>();
+export function ensureBucket(name = BUCKET): Promise<void> {
+  let p = ready.get(name);
+  if (!p) {
+    p = s3
+      .send(new HeadBucketCommand({ Bucket: name }))
+      .then(() => undefined)
+      .catch(() => s3.send(new CreateBucketCommand({ Bucket: name })).then(() => undefined));
+    ready.set(name, p);
+  }
+  return p;
 }
 
 export async function putObject(key: string, body: Uint8Array, contentType: string) {

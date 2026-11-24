@@ -23,6 +23,9 @@ Platform that turns a client's Content Creation (CC) form into an AI-designed, A
 - Every AI step needs a non-AI fallback (starter design / starter section) so a single bad response never fails a whole design.
 - Each section = Zod schema + React component (`packages/sections`) + PHP template/ACF layout (`packages/acf-compiler`). Change all three together.
 - ACF field keys are stable: `field_acfb_{section}_{field}`.
+- Preview ↔ WordPress parity: `wordpress/starter-theme/inc/sections.php` mirrors `packages/sections` class-for-class. Change both together, keep class strings literal in PHP (Tailwind scans them; never build class names inside `printf`), then run `pnpm parity <projectId>`.
+- ACF field groups and the import payload are generated from the Design Spec Zod schemas (`packages/acf-compiler`) — never hand-edit `acf-json/`.
+- Site operations go through `apps/worker/src/sites/activities.ts`; each step must be idempotent and record itself in `site_environments.steps`. Snapshot before anything destructive.
 - Tenant isolation through `organization_id` + Postgres RLS on every tenant table.
 
 ## Conventions

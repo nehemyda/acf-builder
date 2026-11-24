@@ -9,7 +9,9 @@ Everything runs locally on one Mac. Planning docs: [docs/README.md](docs/README.
 
 **Phase 2 (AI Design) — done:** Design Spec schema + validators (WCAG contrast auto-fix, link checks), 15-section React library (38 variants, no client JS), starter (no-AI) design from the CC form, Gemini generation (plan → per-page content, schema repair, starter fallback per section), Playwright screenshots (1440/768/375), AI self-review of its own screenshots (≤2 loops), preview with device toggle + pinned comments, per-page and full-design approval, revision rounds, AI revision per section, version history, signed preview tokens.
 
-**Next — Phase 3 (Build):** WordPress provisioning, ACF compiler, content fill, stock photos, snapshots/restore.
+**Phase 3 (Build) — done:** MariaDB + Traefik + WordPress container per site, WP-CLI install, Composer plugin bundle (ACF Pro with license activation, Rank Math, Safe SVG), starter theme whose PHP sections mirror the React preview class-for-class, ACF field groups generated from the Design Spec schemas, content import (pages, sections, Theme Options, menu, media, SEO), git repo per site, restic snapshots (pre/post build, manual, pre-restore) with one-click restore, admin Site panel (live steps, staging link, credentials on demand, retry / rebuild). Measured parity with the approved preview: 0.02–0.09% pixel difference.
+
+**Next — Phase 4 (QA + AI agent):** automated QA suite (visual diff, Lighthouse, accessibility, links), AI edit agent with diff / approve / rollback, stock photos.
 
 ## Run it
 
@@ -56,6 +58,8 @@ Demo logins are created by the seed — see `apps/web/scripts/seed.ts` (local te
 | Postgres | localhost:**5433** (5432 is left free for your own Postgres) |
 | Redis | localhost:**6380** |
 | S3 API (SeaweedFS) | http://localhost:9000 |
+| WordPress sites (Traefik) | http://{slug}-staging.acfb.localhost:8088 (dashboard: http://localhost:8089) |
+| MariaDB | localhost:3307 |
 
 ## Layout
 

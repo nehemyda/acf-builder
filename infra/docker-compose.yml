@@ -1,5 +1,5 @@
-# ACF Builder — local platform services (Phase 1).
-# MariaDB, Traefik and WordPress containers are added in Phase 3.
+# ACF Builder — local platform services.
+# WordPress site containers are created on demand by the worker (network acfb-sites).
 # Temporal runs from the CLI dev server (`pnpm temporal`), not in Docker.
 name: acfb
 
@@ -38,4 +38,41 @@ services:
   mailpit:
     image: axllent/mailpit:latest
     ports: ["1025:1025", "8025:8025"]
+    networks: [default, sites]
     restart: unless-stopped
+
+  # One database per site environment (created by the worker).
+  mariadb:
+    image: mariadb:11
+    environment:
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD:?set in .env}
+    ports: ["3307:3306"]
+    volumes: ["mariadb:/var/lib/mysql"]
+    networks: [sites]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+
+  # Routes {slug}.acfb.localhost:${SITES_PORT} to site containers by Docker labels.
+  traefik:
+    image: traefik:v3.6
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --providers.docker.network=acfb-sites
+      - --entrypoints.web.address=:80
+      - --api.dashboard=true
+      - --api.insecure=true
+    ports: ["${SITES_PORT:-8088}:80", "8089:8080"]
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock:ro"]
+    networks: [sites]
+    restart: unless-stopped
+
+networks:
+  sites:
+    name: acfb-sites
+
+volumes:
+  mariadb:

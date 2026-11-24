@@ -380,3 +380,99 @@ export const designComments = pgTable(
   },
   (t) => [index("design_comments_project_idx").on(t.projectId), index("design_comments_design_idx").on(t.designId)],
 );
+
+/* ---------------- Sites (Phase 3) ---------------- */
+
+export const siteStatusEnum = pgEnum("site_status", ["provisioning", "ready", "live", "error", "archived"]);
+export const envNameEnum = pgEnum("env_name", ["staging", "live"]);
+export const deploymentTriggerEnum = pgEnum("deployment_trigger", ["build", "agent", "restore", "manual", "promote"]);
+export const runStatusEnum = pgEnum("run_status", ["running", "success", "failed"]);
+export const snapshotReasonEnum = pgEnum("snapshot_reason", ["provisioned", "built", "pre_agent", "pre_restore", "pre_build", "launch", "nightly", "manual"]);
+
+export const sites = pgTable("sites", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  organizationId: uuid("organization_id")
+    .notNull()
+    .references(() => organizations.id),
+  projectId: uuid("project_id")
+    .notNull()
+    .unique()
+    .references(() => projects.id),
+  slug: text("slug").notNull().unique(),
+  gitRepoPath: text("git_repo_path").notNull(),
+  wpAdminUser: text("wp_admin_user").notNull(),
+  /** Encrypted with APP_ENCRYPTION_KEY (packages/shared/src/secret.ts). */
+  wpAdminPasswordEnc: text("wp_admin_password_enc").notNull(),
+  status: siteStatusEnum("status").notNull().default("provisioning"),
+  ...timestamps,
+});
+
+export const siteEnvironments = pgTable(
+  "site_environments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    siteId: uuid("site_id")
+      .notNull()
+      .references(() => sites.id),
+    name: envNameEnum("name").notNull(),
+    host: text("host").notNull(),
+    url: text("url").notNull(),
+    containerName: text("container_name").notNull(),
+    volumeName: text("volume_name").notNull(),
+    dbName: text("db_name").notNull(),
+    dbUser: text("db_user").notNull(),
+    dbPasswordEnc: text("db_password_enc").notNull(),
+    /** Asset id → WordPress attachment id (so rebuilds don't re-upload). */
+    media: jsonb("media").$type<Record<string, number>>().notNull().default({}),
+    /** Completed provisioning steps (idempotent retries skip these). */
+    steps: jsonb("steps").$type<string[]>().notNull().default([]),
+    currentStep: text("current_step"),
+    themeCommit: text("theme_commit"),
+    designId: uuid("design_id"),
+    wpVersion: text("wp_version"),
+    phpVersion: text("php_version"),
+    lastBuiltAt: timestamp("last_built_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex("site_env_site_name_uq").on(t.siteId, t.name)],
+);
+
+export const deployments = pgTable(
+  "deployments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    environmentId: uuid("environment_id")
+      .notNull()
+      .references(() => siteEnvironments.id),
+    designId: uuid("design_id"),
+    fromCommit: text("from_commit"),
+    toCommit: text("to_commit"),
+    trigger: deploymentTriggerEnum("trigger").notNull(),
+    status: runStatusEnum("status").notNull().default("running"),
+    log: jsonb("log").$type<{ at: string; step: string; ok: boolean; detail?: string }[]>().notNull().default([]),
+    error: text("error"),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [index("deployments_env_idx").on(t.environmentId)],
+);
+
+export const snapshots = pgTable(
+  "snapshots",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    environmentId: uuid("environment_id")
+      .notNull()
+      .references(() => siteEnvironments.id),
+    reason: snapshotReasonEnum("reason").notNull(),
+    resticSnapshotId: text("restic_snapshot_id").notNull(),
+    themeCommit: text("theme_commit"),
+    designId: uuid("design_id"),
+    sizeBytes: integer("size_bytes"),
+    note: text("note"),
+    createdBy: text("created_by"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("snapshots_env_idx").on(t.environmentId)],
+);

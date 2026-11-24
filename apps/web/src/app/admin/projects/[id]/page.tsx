@@ -6,6 +6,7 @@ import { buildFormTemplate, computeCompleteness, getIndustry, type Answers } fro
 import { isAdmin } from "@acfb/shared";
 import { AnswersView } from "@/components/cc-form/answers-view";
 import { DesignCard } from "@/components/design-card";
+import { SiteCard } from "@/components/site-card";
 import { ProjectHistory } from "@/components/history";
 import { Card, PageHeader, ProgressBar, StatusBadge } from "@/components/ui";
 import { getDraft, getLatestSubmission } from "@/lib/forms";
@@ -59,6 +60,7 @@ export default async function AdminProject({ params }: PageProps<"/admin/project
 
         <div className="space-y-4 lg:sticky lg:top-20 lg:self-start">
           <ProjectActions projectId={p.id} status={p.status} role={u.role} />
+          <SiteCard project={p} role={u.role} />
           <DesignCard project={p} audience="staff" />
 
           {completeness && (

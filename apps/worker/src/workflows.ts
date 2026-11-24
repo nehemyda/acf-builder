@@ -27,8 +27,87 @@ const { screenshotDesign, selfReviewDesign } = wf.proxyActivities<typeof activit
   retry: { maximumAttempts: 2 },
 });
 
+// Site steps: Docker / WP-CLI / Composer. Idempotent, so a couple of retries are safe.
+const site = wf.proxyActivities<typeof activities>({
+  startToCloseTimeout: "15 minutes",
+  retry: { maximumAttempts: 2, initialInterval: "5 seconds" },
+});
+
 export const transitionUpdate = wf.defineUpdate<ProjectStatus, [TransitionRequest]>("transition");
 export const statusQuery = wf.defineQuery<ProjectStatus>("status");
+
+/* ---------------- Site workflows (Phase 3) ---------------- */
+
+export type SiteResult = { ok: true; envId: string } | { ok: false; error: string };
+
+function errText(e: unknown): string {
+  let x = e as { message?: string; cause?: unknown } | undefined;
+  let msg = x?.message ?? "Unknown error";
+  while (x?.cause) {
+    x = x.cause as typeof x;
+    if (x?.message) msg = x.message;
+  }
+  return msg.slice(0, 1000);
+}
+
+/** Creates DB + container, installs WordPress and the plugin stack; snapshot "provisioned". */
+export async function provisionSiteWorkflow({ projectId }: { projectId: string }): Promise<SiteResult> {
+  try {
+    const { envId } = await site.ensureSite({ projectId });
+    await site.provisionEnvironment({ envId });
+    await site.installPlugins({ envId });
+    return { ok: true, envId };
+  } catch (e) {
+    await site.clearStep({ projectId }).catch(() => undefined);
+    return { ok: false, error: errText(e) };
+  }
+}
+
+/** Theme (git) → media + ACF content → smoke check; snapshots before (if rebuilding) and after. */
+export async function buildSiteWorkflow({ projectId, envId, designId }: { projectId: string; envId: string; designId: string }): Promise<SiteResult> {
+  const deploymentId = await site.startDeployment({ envId, designId, trigger: "build" });
+  try {
+    await site.takeSnapshot({ envId, reason: "pre_build", keepBusy: true });
+    const { commit } = await site.deployTheme({ envId, designId });
+    const content = await site.importContent({ envId, designId });
+    await site.smokeCheck({ envId });
+    await site.takeSnapshot({ envId, reason: "built", note: `Design build (${content.pages} pages, ${content.media} images)` });
+    await site.finishDeployment({ deploymentId, ok: true, toCommit: commit });
+    await site.setSiteStatus({ projectId, status: "ready" });
+    return { ok: true, envId };
+  } catch (e) {
+    const error = errText(e);
+    await site.finishDeployment({ deploymentId, ok: false, error });
+    await site.clearStep({ projectId }).catch(() => undefined);
+    await site.setSiteStatus({ projectId, status: "error" });
+    return { ok: false, error };
+  }
+}
+
+/** Safety snapshot of the current state, then restore the chosen snapshot. */
+export async function restoreSiteWorkflow(input: { projectId: string; envId: string; snapshotId: string; actorId: string | null }): Promise<SiteResult> {
+  try {
+    await site.takeSnapshot({ envId: input.envId, reason: "pre_restore", actorId: input.actorId, note: "Automatic snapshot before restore", keepBusy: true });
+    await site.restoreSnapshot({ snapshotId: input.snapshotId });
+    await site.smokeCheck({ envId: input.envId });
+    await site.auditSite({ projectId: input.projectId, action: "snapshot.restored", actorId: input.actorId, after: { snapshotId: input.snapshotId } });
+    return { ok: true, envId: input.envId };
+  } catch (e) {
+    await site.clearStep({ projectId: input.projectId }).catch(() => undefined);
+    return { ok: false, error: errText(e) };
+  }
+}
+
+/** Manual snapshot from the admin UI. */
+export async function snapshotSiteWorkflow(input: { projectId: string; envId: string; actorId: string | null; note?: string }): Promise<SiteResult> {
+  try {
+    await site.takeSnapshot({ envId: input.envId, reason: "manual", actorId: input.actorId, note: input.note });
+    await site.auditSite({ projectId: input.projectId, action: "snapshot.created", actorId: input.actorId, after: { note: input.note ?? null } });
+    return { ok: true, envId: input.envId };
+  } catch (e) {
+    return { ok: false, error: errText(e) };
+  }
+}
 
 /* ---------------- Design child workflow ---------------- */
 
@@ -63,7 +142,9 @@ export async function designWorkflow(job: DesignJob): Promise<CreateDesignResult
 
 /* ---------------- Project workflow ---------------- */
 
-type Job = { kind: "system"; req: TransitionRequest } | { kind: "design"; job: DesignJob };
+type Job = { kind: "system"; req: TransitionRequest } | { kind: "design"; job: DesignJob } | { kind: "provision" } | { kind: "build" };
+
+const SYS = { actorType: "system", actorId: null, actorRole: null } as const;
 
 function designModeFor(from: ProjectStatus, lastMode: DesignMode | null): DesignMode {
   if (from === "design_internal_review") return "regenerate";
@@ -109,6 +190,12 @@ export async function projectWorkflow({ projectId }: { projectId: string }): Pro
           kind: "design",
           job: { projectId, mode: (lastMode = designModeFor(from, lastMode)), instructions: meta.instructions, onlyPage: meta.onlyPage, actorId: req.actorId },
         });
+      } else if (req.to === "design_approved") {
+        queue.push({ kind: "system", req: { to: "provisioning", ...SYS } });
+      } else if (req.to === "provisioning") {
+        queue.push({ kind: "provision" });
+      } else if (req.to === "building") {
+        queue.push({ kind: "build" });
       }
       return status;
     } finally {
@@ -128,6 +215,12 @@ export async function projectWorkflow({ projectId }: { projectId: string }): Pro
     queue.push({ kind: "system", req: { to: "design_generating", actorType: "system", actorId: null, actorRole: null, meta: { mode: "new" } } });
   } else if (status === "design_generating") {
     queue.push({ kind: "design", job: { projectId, mode: "new", actorId: null } });
+  } else if (status === "design_approved") {
+    queue.push({ kind: "system", req: { to: "provisioning", ...SYS } });
+  } else if (status === "provisioning") {
+    queue.push({ kind: "provision" });
+  } else if (status === "building") {
+    queue.push({ kind: "build" });
   }
 
   const done = () => TERMINAL_STATUSES.includes(status);
@@ -137,6 +230,23 @@ export async function projectWorkflow({ projectId }: { projectId: string }): Pro
     if (!job) break;
     if (job.kind === "system") {
       await transition(job.req);
+      continue;
+    }
+    if (job.kind === "provision") {
+      const res = await wf.executeChild(provisionSiteWorkflow, { args: [{ projectId }], workflowId: `provision-${projectId}-${wf.uuid4()}` });
+      if (status === "provisioning") {
+        await transition(res.ok ? { to: "building", ...SYS, meta: { envId: res.envId } } : { to: "build_failed", ...SYS, reason: res.error, meta: { error: res.error, step: "provisioning" } });
+      }
+      continue;
+    }
+    if (job.kind === "build") {
+      const designId = await site.latestDesignForBuild({ projectId });
+      const { envId } = await site.ensureSite({ projectId });
+      const res = await wf.executeChild(buildSiteWorkflow, { args: [{ projectId, envId, designId }], workflowId: `build-${projectId}-${wf.uuid4()}` });
+      if (status === "building") {
+        // QA (Phase 4) runs from the "qa" status.
+        await transition(res.ok ? { to: "qa", ...SYS, meta: { envId, designId } } : { to: "build_failed", ...SYS, reason: res.error, meta: { error: res.error, step: "building" } });
+      }
       continue;
     }
     const res = await wf.executeChild(designWorkflow, {

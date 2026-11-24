@@ -62,10 +62,10 @@ flowchart LR
 | Fast jobs, cache | **Redis** container (BullMQ) | managed Redis |
 | File storage | **SeaweedFS** (S3 API; MinIO stopped publishing Docker images) | S3 / R2 |
 | AI | **Gemini** via **Vercel AI SDK** (`packages/ai`) | any provider, config switch |
-| WordPress | **Docker image per env** (PHP 8.3-FPM + Nginx + WP-CLI + Composer) | same image on K8s |
+| WordPress | **Docker container per env** (official `wordpress:php8.3-apache` + WP-CLI, `wordpress/image`); files in a Docker named volume (Colima file sharing ignores ownership, so bind mounts break uploads) | same image on K8s |
 | WP databases | **MariaDB 11** container, 1 DB per env | Aurora / managed MySQL |
 | Plugins | Composer (`wpackagist` + ACF Pro Composer repo) | same |
-| Routing + HTTPS | **Traefik** + **mkcert** (`*.acfb.localhost`) | Cloudflare for SaaS |
+| Routing | **Traefik** on port **8088** (`{slug}-staging.acfb.localhost:8088`; HTTP only locally — 8080 was taken on the dev Mac) | Cloudflare for SaaS |
 | Site git repos | Local bare repos in `data/git/` (Gitea optional) | GitHub / Gitea |
 | Backups | **Restic** → S3 storage | Restic → S3 |
 | QA | **Playwright**, **odiff**, **Lighthouse**, **axe-core**, **linkinator** | same |
@@ -125,8 +125,8 @@ acf-builder/
 |---|---|
 | **ACF Pro** | Fields, Flexible Content, Options pages (Composer + license key) |
 | **Rank Math** (or Yoast) | SEO meta from the Design Spec |
-| **Fluent Forms** (or Contact Form 7) | Contact forms |
-| **WP Mail SMTP** | Sends via Mailpit locally |
+| Theme contact form | Built into the theme (`admin-post` handler → `wp_mail`) — no form plugin needed |
+| Theme SMTP hook | `phpmailer_init` → Mailpit (container `mailpit` on network `acfb-sites`) |
 | **Safe SVG** | Logo uploads |
 | Image optimization (e.g. **Converter for Media**) | WebP |
 | Caching | Skipped locally (Redis object cache + page cache in cloud) |
@@ -213,3 +213,28 @@ pnpm dev   # web + worker + temporal dev server
 | Mailpit | Resend/Postmark | env vars only |
 
 **Design rule now:** anything that touches infrastructure goes through an interface in `packages/wp`, `packages/backup`, or `packages/shared` — never called directly from app code.
+
+## 10. Site build pipeline (Phase 3, as built)
+
+```
+design_approved → provisioning → building → qa
+```
+
+| Step | What happens | Where |
+|---|---|---|
+| Site record | `sites` + `site_environments` (staging), passwords AES-GCM encrypted | `ensureSite` |
+| Database | `CREATE DATABASE wp_{slug}_stg` + user in MariaDB | `provisionEnvironment` |
+| Container | `acfb/wordpress:1`, named volume, Traefik labels, network `acfb-sites` | `provisionEnvironment` |
+| WordPress | `wp core install`, permalinks, timezone, delete defaults, `blog_public=0` | `provisionEnvironment` |
+| Plugins | Composer bundle in `data/wp-plugins` (ACF Pro via license, Rank Math, Safe SVG) → copied in, license activated | `installPlugins` |
+| Snapshot | `pre_build` (restic: DB dump + wp-content → S3 bucket `acfb-backups`) | `takeSnapshot` |
+| Theme | `pnpm theme:build` → commit to `data/sites/{slug}/repo` → copy to `wp-content/themes/acfb` | `deployTheme` |
+| Content | client images → media library; Design Spec → ACF payload → `tools/import.php` (pages, sections, Theme Options, menu, Rank Math titles) | `importContent` |
+| Check | every page HTTP 200, has sections, no PHP errors | `smokeCheck` |
+| Snapshot | `built` | `takeSnapshot` |
+
+Every step records itself in `site_environments.steps`, so **Retry build** resumes where it failed.
+**Rebuild site** (Admin, from QA) redeploys theme + content from the approved design.
+**Restore** always takes a `pre_restore` snapshot first.
+
+**Parity check:** `pnpm parity <projectId>` screenshots preview vs WordPress for every page at 1440/375 and reports pixel difference (first build: 0.02–0.09%).

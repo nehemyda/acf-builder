@@ -15,6 +15,13 @@
       "when": 1795551089295,
       "tag": "0001_omniscient_klaw",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795553959224,
+      "tag": "0002_petite_vapor",
+      "breakpoints": true
     }
   ]
 }
