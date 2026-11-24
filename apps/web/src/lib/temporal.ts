@@ -17,7 +17,8 @@ export async function startProjectWorkflow(projectId: string) {
     taskQueue: TASK_QUEUE,
     workflowId: projectWorkflowId(projectId),
     args: [{ projectId }],
-    workflowIdReusePolicy: "REJECT_DUPLICATE",
+    // A closed run (e.g. terminated for an upgrade) may be restarted; a running one is rejected.
+    workflowIdReusePolicy: "ALLOW_DUPLICATE",
   });
 }
 

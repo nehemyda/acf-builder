@@ -1,0 +1,146 @@
+import { DesignSpec, type DesignSpec as Spec, type Tokens } from "./schema";
+
+/* ---------- Color / WCAG ---------- */
+
+function rgb(hex: string): [number, number, number] {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+function toHex([r, g, b]: [number, number, number]) {
+  return "#" + [r, g, b].map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, "0")).join("");
+}
+function luminance(hex: string) {
+  const [r, g, b] = rgb(hex).map((v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  }) as [number, number, number];
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+export function contrast(a: string, b: string) {
+  const [l1, l2] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number];
+  return (l1 + 0.05) / (l2 + 0.05);
+}
+/** Moves `fg` toward black or white until it reaches `min` contrast on `bg`. */
+function fixContrast(fg: string, bg: string, min: number): string {
+  if (contrast(fg, bg) >= min) return fg;
+  const towardBlack = luminance(bg) > 0.4;
+  let c = rgb(fg);
+  for (let i = 0; i < 20 && contrast(toHex(c), bg) < min; i++) {
+    c = c.map((v) => (towardBlack ? v * 0.85 : v + (255 - v) * 0.2)) as [number, number, number];
+  }
+  const out = toHex(c);
+  return contrast(out, bg) >= min ? out : towardBlack ? "#111111" : "#ffffff";
+}
+
+export interface SpecIssue {
+  level: "error" | "warning";
+  path: string;
+  message: string;
+}
+
+/** Auto-fixes token contrast to WCAG AA (4.5:1 text, 3:1 large/UI). */
+export function fixTokenContrast(tokens: Tokens): { tokens: Tokens; fixes: SpecIssue[] } {
+  const c = { ...tokens.colors };
+  const fixes: SpecIssue[] = [];
+  const pairs: [keyof typeof c, keyof typeof c, number][] = [
+    ["text", "background", 4.5],
+    ["text", "surface", 4.5],
+    ["textMuted", "background", 4.5],
+    ["textMuted", "surface", 4.5],
+    ["primaryContrast", "primary", 4.5],
+    ["primary", "background", 3],
+  ];
+  for (const [fg, bg, min] of pairs) {
+    const before = c[fg];
+    // Button text: pick black or white, whichever reads better.
+    if (fg === "primaryContrast" && contrast(c[fg], c[bg]) < min) {
+      c[fg] = contrast("#ffffff", c[bg]) >= contrast("#111111", c[bg]) ? "#ffffff" : "#111111";
+    } else {
+      c[fg] = fixContrast(c[fg], c[bg], min);
+    }
+    if (c[fg] !== before) fixes.push({ level: "warning", path: `tokens.colors.${fg}`, message: `Adjusted ${fg} ${before} → ${c[fg]} for contrast on ${bg}` });
+  }
+  return { tokens: { ...tokens, colors: c }, fixes };
+}
+
+/* ---------- Spec rules ---------- */
+
+const NEEDS = /\[\[NEEDS CONTENT:[^\]]*\]\]/g;
+
+function walk(v: unknown, path: string, fn: (s: string, p: string) => void) {
+  if (typeof v === "string") fn(v, path);
+  else if (Array.isArray(v)) v.forEach((x, i) => walk(x, `${path}[${i}]`, fn));
+  else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) walk(x, path ? `${path}.${k}` : k, fn);
+}
+
+function isUrlOk(url: string, slugs: Set<string>) {
+  if (/^(https?:|tel:|mailto:)/.test(url)) return true;
+  if (url === "/" || url === "#") return true;
+  const m = url.match(/^\/([a-z0-9-]+)\/?(#.*)?$/);
+  return Boolean(m && slugs.has(m[1]!));
+}
+
+export interface ValidationResult {
+  ok: boolean;
+  spec?: Spec;
+  issues: SpecIssue[];
+}
+
+/**
+ * Parses + validates a candidate spec (from AI or editing).
+ * Schema errors → ok:false. Rule problems → warnings (or errors for broken structure).
+ * Contrast is auto-fixed.
+ */
+export function validateSpec(input: unknown): ValidationResult {
+  const parsed = DesignSpec.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      issues: parsed.error.issues.slice(0, 30).map((i) => ({ level: "error", path: i.path.join("."), message: i.message })),
+    };
+  }
+  const spec = parsed.data as Spec;
+  const issues: SpecIssue[] = [];
+
+  const { tokens, fixes } = fixTokenContrast(spec.tokens);
+  spec.tokens = tokens;
+  issues.push(...fixes);
+
+  const slugs = new Set(spec.pages.map((p) => p.slug));
+  if (!slugs.has("home")) issues.push({ level: "error", path: "pages", message: "A page with slug \"home\" is required" });
+  if (slugs.size !== spec.pages.length) issues.push({ level: "error", path: "pages", message: "Duplicate page slugs" });
+
+  const ids = new Set<string>();
+  for (const [pi, page] of spec.pages.entries()) {
+    const min = page.slug === "home" ? 4 : 2;
+    if (page.sections.length < min) issues.push({ level: "warning", path: `pages[${pi}]`, message: `"${page.title}" has only ${page.sections.length} sections` });
+    for (const s of page.sections) {
+      if (ids.has(s.id)) issues.push({ level: "error", path: `pages[${pi}].${s.id}`, message: `Duplicate section id ${s.id}` });
+      ids.add(s.id);
+    }
+    // Back-to-back identical section types look repetitive.
+    page.sections.forEach((s, i) => {
+      if (i > 0 && page.sections[i - 1]!.type === s.type) {
+        issues.push({ level: "warning", path: `pages[${pi}].${s.id}`, message: `Two "${s.type}" sections in a row on ${page.title}` });
+      }
+    });
+  }
+
+  walk(spec, "", (s, p) => {
+    if (/(\.url|\.link|bookingUrl)$/.test(p) && !isUrlOk(s, slugs)) {
+      issues.push({ level: "warning", path: p, message: `Link "${s}" does not point to a page in this site` });
+    }
+    for (const m of s.match(NEEDS) ?? []) issues.push({ level: "warning", path: p, message: m.slice(2, -2) });
+  });
+
+  return { ok: !issues.some((i) => i.level === "error"), spec, issues };
+}
+
+/** Lists "[[NEEDS CONTENT: …]]" placeholders for the Admin. */
+export function needsContent(spec: Spec): SpecIssue[] {
+  const out: SpecIssue[] = [];
+  walk(spec, "", (s, p) => {
+    for (const m of s.match(NEEDS) ?? []) out.push({ level: "warning", path: p, message: m.slice(2, -2) });
+  });
+  return out;
+}

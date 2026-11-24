@@ -1,6 +1,8 @@
 import nodemailer from "nodemailer";
-import { db, memberships, notifications, projects, user, writeAudit, and, eq, inArray } from "@acfb/db";
-import { findTransition, STATUS_LABELS, type ProjectStatus, type Role, type TransitionRequest } from "@acfb/shared";
+import { db, memberships, notifications, projects, sql, user, writeAudit, and, eq, inArray } from "@acfb/db";
+import { findTransition, type ProjectStatus, type Role, type TransitionRequest } from "@acfb/shared";
+
+export { createDesignVersion, screenshotDesign, selfReviewDesign } from "./design-activities";
 
 const APP_URL = process.env.APP_URL ?? "http://localhost:3000";
 
@@ -17,13 +19,14 @@ export async function loadProject(projectId: string): Promise<{ status: ProjectS
 }
 
 /**
- * Writes the new status + audit row atomically, then notifies.
+ * Writes the new status (+ status-specific fields) and an audit row atomically, then notifies.
  * Idempotent: a retry after a successful write is a no-op.
  */
 export async function applyTransition(input: { projectId: string; from: ProjectStatus; req: TransitionRequest }) {
   const { projectId, from, req } = input;
   const rule = findTransition(from, req.to);
   const label = rule?.label ?? (from === "on_hold" ? "Resume project" : `${from} → ${req.to}`);
+  const designId = typeof req.meta?.designId === "string" ? req.meta.designId : undefined;
 
   const project = await db.transaction(async (tx) => {
     const updated = await tx
@@ -31,6 +34,10 @@ export async function applyTransition(input: { projectId: string; from: ProjectS
       .set({
         status: req.to,
         previousStatus: req.to === "on_hold" ? from : from === "on_hold" ? null : undefined,
+        // A client "request changes" starts a new revision round.
+        revisionRound: req.to === "design_revision" ? sql`${projects.revisionRound} + 1` : undefined,
+        // Client approval locks the design version the build will use.
+        approvedDesignId: req.to === "design_approved" && designId ? designId : undefined,
       })
       .where(and(eq(projects.id, projectId), eq(projects.status, from)))
       .returning();
@@ -54,57 +61,66 @@ export async function applyTransition(input: { projectId: string; from: ProjectS
 }
 
 type ProjectRow = typeof projects.$inferSelect;
+type Audience = "staff" | "client";
+
+interface Note {
+  audience: Audience;
+  title: string;
+  body: string;
+  path: string;
+}
+
+function noteFor(p: ProjectRow, from: ProjectStatus, req: TransitionRequest): Note | null {
+  const why = req.reason ? `\n\nNote: ${req.reason}` : "";
+  switch (req.to) {
+    case "submitted":
+      return { audience: "staff", title: `CC form ${from === "changes_requested" ? "resubmitted" : "submitted"}: ${p.name}`, body: `"${p.name}" is ready for review.`, path: `/admin/projects/${p.id}` };
+    case "changes_requested":
+      return { audience: "client", title: "Changes requested on your website form", body: `Please update a few items on "${p.name}".${why}`, path: `/portal/projects/${p.id}` };
+    case "rejected":
+      return { audience: "client", title: "Update on your website project", body: `"${p.name}" could not proceed.${why}`, path: `/portal/projects/${p.id}` };
+    case "approved":
+      return { audience: "client", title: "Your website content was approved 🎉", body: `Great news — "${p.name}" was approved. We're designing your site now.`, path: `/portal/projects/${p.id}` };
+    case "design_internal_review":
+      return { audience: "staff", title: `Design ready for review: ${p.name}`, body: `A new design version for "${p.name}" is ready. Check it before sending it to the client.`, path: `/preview/${p.id}` };
+    case "design_failed":
+      return { audience: "staff", title: `Design generation failed: ${p.name}`, body: `${typeof req.meta?.error === "string" ? req.meta.error : "See the project for details."}`, path: `/admin/projects/${p.id}` };
+    case "design_client_review":
+      return { audience: "client", title: "Your website design is ready to review", body: `Open the preview of "${p.name}", leave comments on anything you'd like changed, and approve each page when you're happy.`, path: `/preview/${p.id}` };
+    case "design_revision":
+      return { audience: "staff", title: `Client requested design changes: ${p.name}`, body: `Revision round ${p.revisionRound} of ${p.revisionLimit}.`, path: `/preview/${p.id}` };
+    case "design_approved":
+      return { audience: "staff", title: `Design approved by client: ${p.name}`, body: `"${p.name}" is approved and ready to build.`, path: `/admin/projects/${p.id}` };
+    default:
+      return null;
+  }
+}
 
 async function notifyForTransition(p: ProjectRow, from: ProjectStatus, req: TransitionRequest, label: string) {
-  const staffRoles: Role[] = ["super_admin", "admin"];
-  const toStaff: ProjectStatus[] = ["submitted"];
-  const toClient: ProjectStatus[] = ["changes_requested", "rejected", "approved"];
-
-  let audience: "staff" | "client" | null = null;
-  if (toStaff.includes(req.to)) audience = "staff";
-  if (toClient.includes(req.to)) audience = "client";
-  if (!audience) return;
-
+  const note = noteFor(p, from, req);
+  if (!note) return;
+  const staffRoles: Role[] = ["super_admin", "admin", "designer"];
   const recipients = await db
     .select({ id: user.id, email: user.email, name: user.name })
     .from(memberships)
     .innerJoin(user, eq(user.id, memberships.userId))
     .where(
-      audience === "staff"
+      note.audience === "staff"
         ? and(eq(memberships.organizationId, p.organizationId), inArray(memberships.role, staffRoles))
         : and(eq(memberships.organizationId, p.organizationId), eq(memberships.clientId, p.clientId)),
     );
   if (recipients.length === 0) return;
 
-  const link = `${APP_URL}${audience === "staff" ? "/admin" : "/portal"}/projects/${p.id}`;
-  const title =
-    req.to === "submitted"
-      ? `CC form ${from === "changes_requested" ? "resubmitted" : "submitted"}: ${p.name}`
-      : req.to === "changes_requested"
-        ? `Changes requested on your website form`
-        : req.to === "rejected"
-          ? `Update on your website project`
-          : `Your website content was approved 🎉`;
-  const body =
-    req.to === "approved"
-      ? `Great news — "${p.name}" was approved. Next, we'll design your site.`
-      : req.to === "changes_requested"
-        ? `Please update a few items on "${p.name}".${req.reason ? `\n\nNote from our team: ${req.reason}` : ""}`
-        : req.to === "rejected"
-          ? `"${p.name}" could not proceed.${req.reason ? `\n\nReason: ${req.reason}` : ""}`
-          : `"${p.name}" is ready for review (${STATUS_LABELS[req.to]}).`;
-
-  await db.insert(notifications).values(
-    recipients.map((r) => ({ userId: r.id, type: `project.${req.to}`, title, body, link })),
-  );
+  const link = `${APP_URL}${note.path}`;
+  await db.insert(notifications).values(recipients.map((r) => ({ userId: r.id, type: `project.${req.to}`, title: note.title, body: note.body, link: note.path })));
 
   for (const r of recipients) {
     try {
       await mailer.sendMail({
         from: process.env.MAIL_FROM ?? "ACF Builder <no-reply@acfb.localhost>",
         to: `${r.name} <${r.email}>`,
-        subject: title,
-        text: `${body}\n\nOpen: ${link}\n\n— ACF Builder (${label})`,
+        subject: note.title,
+        text: `${note.body}\n\nOpen: ${link}\n\n— ACF Builder (${label})`,
       });
     } catch (e) {
       // Email is best-effort; the in-app notification is already stored.

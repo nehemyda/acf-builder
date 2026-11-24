@@ -40,7 +40,7 @@ export function ProjectActions({ projectId, status, role }: { projectId: string;
       {status === "in_review" && isAdmin(role) && <p className="text-sm text-muted">Flag fields on the left, then approve or request changes below the form.</p>}
       {status === "draft" && <p className="text-sm text-muted">Waiting for the client to submit the CC form.</p>}
       {status === "changes_requested" && <p className="text-sm text-muted">Waiting for the client to update and resubmit.</p>}
-      {status === "approved" && <p className="text-sm text-muted">Approved. AI design generation starts here in Phase 2.</p>}
+      {status === "approved" && <p className="text-sm text-muted">Approved. The design is generated automatically.</p>}
 
       {isAdmin(role) && !terminal && (
         <div className="border-t border-border pt-3">

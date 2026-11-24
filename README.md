@@ -7,7 +7,9 @@ Everything runs locally on one Mac. Planning docs: [docs/README.md](docs/README.
 
 **Phase 1 (Foundation) — done:** auth & roles, multi-tenant orgs, client portal, 7-step CC form (3 industries, autosave, uploads, completeness score), admin pipeline, review (approve / request changes with per-field flags / reject), hold / resume / cancel, Temporal `ProjectWorkflow` as the only writer of project status, append-only audit log, in-app + email notifications.
 
-**Next — Phase 2 (AI Design):** section library, design spec, Gemini generation, preview links, comments, approvals.
+**Phase 2 (AI Design) — done:** Design Spec schema + validators (WCAG contrast auto-fix, link checks), 15-section React library (38 variants, no client JS), starter (no-AI) design from the CC form, Gemini generation (plan → per-page content, schema repair, starter fallback per section), Playwright screenshots (1440/768/375), AI self-review of its own screenshots (≤2 loops), preview with device toggle + pinned comments, per-page and full-design approval, revision rounds, AI revision per section, version history, signed preview tokens.
+
+**Next — Phase 3 (Build):** WordPress provisioning, ACF compiler, content fill, stock photos, snapshots/restore.
 
 ## Run it
 

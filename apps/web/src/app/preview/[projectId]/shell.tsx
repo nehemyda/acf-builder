@@ -1,0 +1,549 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  AlertTriangle, Check, CheckCircle2, ChevronLeft, Circle, Loader2, Monitor, MessageSquarePlus, RefreshCw, Send,
+  Smartphone, Sparkles, Tablet, Undo2, Wand2,
+} from "lucide-react";
+import { isAdmin, isStaff, STATUS_LABELS, type ProjectStatus, type Role } from "@acfb/shared";
+import type { AiUsage, DesignIssue } from "@acfb/db/schema";
+import { Badge, Button, StatusBadge, Textarea } from "@/components/ui";
+import { cn, timeAgo } from "@/lib/utils";
+import { addComment, approveDesign, approvePage, grantExtraRound, requestDesignChanges, resolveComment, staffDesignAction } from "../actions";
+
+export interface PreviewComment {
+  id: string;
+  pageSlug: string;
+  sectionId: string | null;
+  anchor: { xPct: number; yPct: number; viewport: number } | null;
+  body: string;
+  author: string;
+  createdAt: string;
+  resolved: boolean;
+}
+
+interface Props {
+  project: { id: string; name: string; status: ProjectStatus; revisionRound: number; revisionLimit: number; isCurrent: boolean };
+  viewer: { role: Role; name: string };
+  design: {
+    id: string;
+    version: number;
+    source: string;
+    status: string;
+    pages: { slug: string; title: string }[];
+    issues: DesignIssue[];
+    selfReview: { loops: number; fixed: string[]; remaining: string[] } | null;
+    aiUsage: AiUsage | null;
+    hasScreenshots: boolean;
+  } | null;
+  versions: { id: string; version: number; status: string; source: string; createdAt: string; error: string | null }[];
+  comments: PreviewComment[];
+  approvedPages: string[];
+}
+
+const DEVICES = [
+  { key: "desktop", label: "Desktop", width: 1440, Icon: Monitor },
+  { key: "tablet", label: "Tablet", width: 768, Icon: Tablet },
+  { key: "mobile", label: "Mobile", width: 375, Icon: Smartphone },
+] as const;
+
+const SOURCE_LABEL: Record<string, string> = {
+  ai_generate: "AI design",
+  ai_revision: "AI revision",
+  starter: "Starter design",
+  manual_edit: "Manual edit",
+  agent_edit: "Agent edit",
+};
+
+export function PreviewShell({ project, viewer, design, versions, comments, approvedPages }: Props) {
+  const router = useRouter();
+  const staff = isStaff(viewer.role);
+  const [slug, setSlug] = useState(design?.pages[0]?.slug ?? "home");
+  const [device, setDevice] = useState<(typeof DEVICES)[number]["key"]>("desktop");
+  const [commentMode, setCommentMode] = useState(false);
+  const [pending, setPending] = useState<{ sectionId: string | null; xPct: number; yPct: number; viewport: number } | null>(null);
+  const [draft, setDraft] = useState("");
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [tab, setTab] = useState<"comments" | "notes" | "versions">("comments");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, start] = useTransition();
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+  const frameBox = useRef<HTMLDivElement>(null);
+  const [boxW, setBoxW] = useState(1200);
+
+  const generating = project.status === "design_generating";
+  const dev = DEVICES.find((d) => d.key === device)!;
+  const scale = Math.min(1, (boxW - 32) / dev.width);
+  const approved = new Set(approvedPages);
+  const pageComments = comments.filter((c) => c.pageSlug === slug);
+  const openCount = comments.filter((c) => !c.resolved).length;
+  const canComment =
+    project.isCurrent &&
+    (staff ? ["design_internal_review", "design_client_review", "design_revision"].includes(project.status) : project.status === "design_client_review");
+  const clientCanDecide = project.isCurrent && project.status === "design_client_review" && (viewer.role === "client" || isAdmin(viewer.role));
+
+  // Keep generating pages fresh.
+  useEffect(() => {
+    if (!generating) return;
+    const t = setInterval(() => router.refresh(), 4000);
+    return () => clearInterval(t);
+  }, [generating, router]);
+
+  useEffect(() => {
+    const el = frameBox.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setBoxW(e!.contentRect.width));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const post = useCallback((msg: unknown) => iframeRef.current?.contentWindow?.postMessage(msg, window.location.origin), []);
+  const pins = useMemo(
+    () =>
+      pageComments
+        .filter((c) => c.anchor)
+        .map((c) => ({ id: c.id, n: comments.indexOf(c) + 1, sectionId: c.sectionId, xPct: c.anchor!.xPct, yPct: c.anchor!.yPct, resolved: c.resolved, active: c.id === activeId })),
+    [pageComments, comments, activeId],
+  );
+  const syncFrame = useCallback(() => {
+    post({ type: "acfb:mode", comment: commentMode && canComment });
+    post({ type: "acfb:pins", pins: pending ? [...pins, { id: "new", n: comments.length + 1, sectionId: pending.sectionId, xPct: pending.xPct, yPct: pending.yPct, resolved: false, active: true }] : pins });
+  }, [post, commentMode, canComment, pins, pending, comments.length]);
+
+  useEffect(() => syncFrame(), [syncFrame]);
+
+  useEffect(() => {
+    const onMsg = (e: MessageEvent) => {
+      if (e.origin !== window.location.origin || e.source !== iframeRef.current?.contentWindow) return;
+      const m = e.data as { type: string; slug?: string; id?: string; sectionId?: string | null; xPct?: number; yPct?: number; viewport?: number };
+      if (m.type === "acfb:page" && m.slug) {
+        setSlug(m.slug);
+        syncFrame();
+      } else if (m.type === "acfb:place") {
+        setPending({ sectionId: m.sectionId ?? null, xPct: m.xPct!, yPct: m.yPct!, viewport: m.viewport! });
+        setTab("comments");
+      } else if (m.type === "acfb:pin-click" && m.id) {
+        setActiveId(m.id);
+        setTab("comments");
+        document.getElementById(`comment-${m.id}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    };
+    window.addEventListener("message", onMsg);
+    return () => window.removeEventListener("message", onMsg);
+  }, [syncFrame]);
+
+  const run = (fn: () => Promise<{ ok: boolean; error?: string }>, after?: () => void) =>
+    start(async () => {
+      setError(null);
+      const res = await fn();
+      if (!res.ok) return setError(res.error ?? "Something went wrong");
+      after?.();
+      router.refresh();
+    });
+
+  const backHref = staff ? `/admin/projects/${project.id}` : `/portal/projects/${project.id}`;
+  const frameSrc = design ? `/render/${design.id}/${slug}?bridge=1` : "about:blank";
+
+  return (
+    <div className="flex h-screen flex-col bg-background">
+      {/* Top bar */}
+      <header className="flex flex-wrap items-center gap-3 border-b border-border bg-surface px-4 py-2">
+        <Link href={backHref} className="flex items-center gap-1 text-sm text-muted hover:text-foreground">
+          <ChevronLeft size={16} /> Back
+        </Link>
+        <div className="min-w-0">
+          <div className="truncate font-semibold leading-tight">{project.name}</div>
+          <div className="flex items-center gap-2 text-xs text-muted">
+            {design ? `Version ${design.version} · ${SOURCE_LABEL[design.source] ?? design.source}` : "No design yet"}
+            {!project.isCurrent && <Badge tone="warning">Older version</Badge>}
+          </div>
+        </div>
+        <StatusBadge status={project.status} />
+
+        {design && (
+          <select
+            aria-label="Page"
+            value={slug}
+            onChange={(e) => setSlug(e.target.value)}
+            className="ml-auto h-9 rounded-lg border border-border bg-surface px-2 text-sm"
+          >
+            {design.pages.map((pg) => (
+              <option key={pg.slug} value={pg.slug}>
+                {approved.has(pg.slug) ? "✓ " : ""}
+                {pg.title}
+              </option>
+            ))}
+          </select>
+        )}
+        <div className="flex rounded-lg border border-border bg-surface p-0.5">
+          {DEVICES.map(({ key, label, Icon }) => (
+            <button
+              key={key}
+              onClick={() => setDevice(key)}
+              title={label}
+              aria-label={label}
+              className={cn("rounded-md p-1.5 cursor-pointer", device === key ? "bg-primary-soft text-primary" : "text-muted hover:text-foreground")}
+            >
+              <Icon size={16} />
+            </button>
+          ))}
+        </div>
+        {canComment && (
+          <Button
+            size="sm"
+            variant={commentMode ? "primary" : "secondary"}
+            onClick={() => {
+              setCommentMode((v) => !v);
+              setPending(null);
+            }}
+          >
+            <MessageSquarePlus size={16} /> {commentMode ? "Click on the page…" : "Comment"}
+          </Button>
+        )}
+      </header>
+
+      <div className="flex min-h-0 flex-1">
+        {/* Frame */}
+        <div ref={frameBox} className="relative min-w-0 flex-1 overflow-auto p-4">
+          {generating && (
+            <div className="absolute inset-0 z-10 grid place-items-center bg-background/80 backdrop-blur-sm">
+              <div className="flex max-w-sm flex-col items-center gap-3 text-center">
+                <Loader2 className="animate-spin text-primary" size={32} />
+                <div className="font-semibold">Designing your site…</div>
+                <p className="text-sm text-muted">The AI is planning pages, writing content, and reviewing its own screenshots. This usually takes 1–3 minutes.</p>
+              </div>
+            </div>
+          )}
+          {design ? (
+            <div className="mx-auto overflow-hidden rounded-lg border border-border bg-white shadow-sm" style={{ width: dev.width * scale, height: "calc(100vh - 100px)" }}>
+              <iframe
+                key={design.id}
+                ref={iframeRef}
+                src={frameSrc}
+                title="Site preview"
+                onLoad={syncFrame}
+                style={{ width: dev.width, height: `calc((100vh - 100px) / ${scale})`, transform: `scale(${scale})`, transformOrigin: "0 0", border: 0 }}
+              />
+            </div>
+          ) : (
+            <div className="grid h-full place-items-center text-sm text-muted">{generating ? "" : "No design has been generated yet."}</div>
+          )}
+        </div>
+
+        {/* Side panel */}
+        <aside className="flex w-[340px] shrink-0 flex-col border-l border-border bg-surface">
+          <div className="space-y-3 border-b border-border p-4">
+            <Actions
+              project={project}
+              design={design}
+              staff={staff}
+              admin={isAdmin(viewer.role)}
+              clientCanDecide={clientCanDecide}
+              slug={slug}
+              pageTitle={design?.pages.find((p) => p.slug === slug)?.title ?? slug}
+              approved={approved}
+              openCount={openCount}
+              busy={busy}
+              run={run}
+            />
+            {error && <p className="text-sm text-danger">{error}</p>}
+          </div>
+
+          <div className="flex border-b border-border text-sm">
+            {(["comments", ...(staff ? (["notes", "versions"] as const) : [])] as const).map((t) => (
+              <button
+                key={t}
+                onClick={() => setTab(t)}
+                className={cn("flex-1 py-2 capitalize cursor-pointer", tab === t ? "border-b-2 border-primary font-medium text-primary" : "text-muted")}
+              >
+                {t === "comments" ? `Comments (${pageComments.length})` : t === "notes" ? "AI notes" : "Versions"}
+              </button>
+            ))}
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-y-auto p-4">
+            {tab === "comments" && (
+              <div className="space-y-3">
+                {pending && design && (
+                  <div className="rounded-lg border border-primary/40 bg-primary-soft p-3">
+                    <div className="mb-2 text-xs font-medium text-primary">New comment #{comments.length + 1}</div>
+                    <Textarea autoFocus className="min-h-20 bg-surface" placeholder="What should change here?" value={draft} onChange={(e) => setDraft(e.target.value)} />
+                    <div className="mt-2 flex gap-2">
+                      <Button
+                        size="sm"
+                        disabled={busy || !draft.trim()}
+                        onClick={() =>
+                          run(
+                            () => addComment({ projectId: project.id, designId: design.id, pageSlug: slug, sectionId: pending.sectionId, anchor: { xPct: pending.xPct, yPct: pending.yPct, viewport: pending.viewport }, body: draft }),
+                            () => {
+                              setDraft("");
+                              setPending(null);
+                            },
+                          )
+                        }
+                      >
+                        Save
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => setPending(null)}>
+                        Cancel
+                      </Button>
+                    </div>
+                  </div>
+                )}
+                {pageComments.length === 0 && !pending && (
+                  <p className="text-sm text-muted">
+                    {canComment ? 'No comments on this page. Click "Comment", then click anywhere on the design.' : "No comments on this page."}
+                  </p>
+                )}
+                {pageComments.map((c) => (
+                  <div
+                    key={c.id}
+                    id={`comment-${c.id}`}
+                    onClick={() => {
+                      setActiveId(c.id);
+                      if (c.sectionId) post({ type: "acfb:focus", sectionId: c.sectionId });
+                    }}
+                    className={cn(
+                      "cursor-pointer rounded-lg border p-3 text-sm",
+                      c.id === activeId ? "border-primary ring-1 ring-primary/30" : "border-border",
+                      c.resolved && "opacity-60",
+                    )}
+                  >
+                    <div className="mb-1 flex items-center gap-2 text-xs text-muted">
+                      <span className="grid h-5 w-5 place-items-center rounded-full bg-primary text-[10px] font-semibold text-white">{comments.indexOf(c) + 1}</span>
+                      <span className="font-medium text-foreground">{c.author}</span>
+                      <span>{timeAgo(c.createdAt)}</span>
+                      {c.resolved && <Badge tone="success">Resolved</Badge>}
+                    </div>
+                    <p className="whitespace-pre-wrap">{c.body}</p>
+                    {staff && project.isCurrent && (
+                      <button
+                        className="mt-2 flex items-center gap-1 text-xs text-muted hover:text-foreground cursor-pointer"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          run(() => resolveComment(project.id, c.id, !c.resolved));
+                        }}
+                      >
+                        {c.resolved ? <Undo2 size={12} /> : <Check size={12} />} {c.resolved ? "Reopen" : "Resolve"}
+                      </button>
+                    )}
+                  </div>
+                ))}
+                {comments.length > pageComments.length && (
+                  <p className="text-xs text-muted">{comments.length - pageComments.length} more comment(s) on other pages.</p>
+                )}
+              </div>
+            )}
+
+            {tab === "notes" && design && (
+              <div className="space-y-4 text-sm">
+                {design.aiUsage && (
+                  <div className="rounded-lg bg-background p-3 text-xs text-muted">
+                    {design.aiUsage.model} · {design.aiUsage.calls} calls · {Math.round(((design.aiUsage.inputTokens ?? 0) + (design.aiUsage.outputTokens ?? 0)) / 1000)}k tokens ·{" "}
+                    {Math.round(design.aiUsage.durationMs / 1000)}s
+                  </div>
+                )}
+                {design.selfReview && (
+                  <div>
+                    <div className="mb-1 font-medium">Self-review ({design.selfReview.loops} loop{design.selfReview.loops === 1 ? "" : "s"})</div>
+                    {design.selfReview.fixed.length === 0 && design.selfReview.remaining.length === 0 && <p className="text-muted">No problems found.</p>}
+                    <ul className="space-y-1">
+                      {design.selfReview.fixed.map((f, i) => (
+                        <li key={i} className="flex gap-2">
+                          <CheckCircle2 size={14} className="mt-0.5 shrink-0 text-success" /> {f}
+                        </li>
+                      ))}
+                      {design.selfReview.remaining.map((f, i) => (
+                        <li key={i} className="flex gap-2 text-muted">
+                          <Circle size={14} className="mt-0.5 shrink-0" /> {f}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                <div>
+                  <div className="mb-1 font-medium">Needs attention ({design.issues.length})</div>
+                  {design.issues.length === 0 && <p className="text-muted">Nothing flagged.</p>}
+                  <ul className="space-y-1.5">
+                    {design.issues.map((i, n) => (
+                      <li key={n} className="flex gap-2">
+                        <AlertTriangle size={14} className={cn("mt-0.5 shrink-0", i.level === "error" ? "text-danger" : "text-warning")} />
+                        <span>
+                          {i.message}
+                          {i.path && <span className="block font-mono text-[11px] text-muted">{i.path}</span>}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            )}
+
+            {tab === "versions" && (
+              <ul className="space-y-2 text-sm">
+                {versions.map((v) => (
+                  <li key={v.id}>
+                    <Link
+                      href={`/preview/${project.id}?v=${v.id}`}
+                      className={cn("block rounded-lg border p-3 hover:bg-background", v.id === design?.id ? "border-primary" : "border-border")}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-medium">Version {v.version}</span>
+                        <Badge tone={v.status === "ready" ? "success" : v.status === "failed" ? "danger" : "neutral"}>{v.status}</Badge>
+                      </div>
+                      <div className="text-xs text-muted">
+                        {SOURCE_LABEL[v.source] ?? v.source} · {timeAgo(v.createdAt)}
+                      </div>
+                      {v.error && <div className="mt-1 text-xs text-danger">{v.error}</div>}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+function Actions({
+  project,
+  design,
+  staff,
+  admin,
+  clientCanDecide,
+  slug,
+  pageTitle,
+  approved,
+  openCount,
+  busy,
+  run,
+}: {
+  project: Props["project"];
+  design: Props["design"];
+  staff: boolean;
+  admin: boolean;
+  clientCanDecide: boolean;
+  slug: string;
+  pageTitle: string;
+  approved: Set<string>;
+  openCount: number;
+  busy: boolean;
+  run: (fn: () => Promise<{ ok: boolean; error?: string }>, after?: () => void) => void;
+}) {
+  const [instructions, setInstructions] = useState("");
+  const [scope, setScope] = useState<"site" | "page">("site");
+  const s = project.status;
+  const allApproved = design ? design.pages.every((p) => approved.has(p.slug)) : false;
+  const roundsLeft = project.revisionLimit - project.revisionRound;
+
+  if (!project.isCurrent) return <p className="text-sm text-muted">You're viewing an older version. Actions apply to the current version only.</p>;
+
+  if (s === "design_generating") return <p className="flex items-center gap-2 text-sm text-muted"><Loader2 size={14} className="animate-spin" /> Generating a new version…</p>;
+
+  if (staff && s === "design_failed") {
+    return (
+      <div className="space-y-2">
+        <p className="text-sm text-danger">Design generation failed.</p>
+        <Button size="sm" disabled={busy} onClick={() => run(() => staffDesignAction({ projectId: project.id, to: "design_generating" }))}>
+          <RefreshCw size={14} /> Retry
+        </Button>
+      </div>
+    );
+  }
+
+  if (staff && s === "design_internal_review") {
+    return (
+      <div className="space-y-3">
+        <div className="text-sm font-medium">Internal review</div>
+        <Button className="w-full" disabled={busy} onClick={() => run(() => staffDesignAction({ projectId: project.id, to: "design_client_review" }))}>
+          <Send size={16} /> Send preview to client
+        </Button>
+        <details className="rounded-lg border border-border p-3">
+          <summary className="cursor-pointer text-sm font-medium">Regenerate…</summary>
+          <div className="mt-3 space-y-2">
+            <Textarea className="min-h-16" placeholder="Optional instructions, e.g. “Use a darker, more premium look”" value={instructions} onChange={(e) => setInstructions(e.target.value)} />
+            <div className="flex gap-3 text-xs">
+              <label className="flex items-center gap-1">
+                <input type="radio" checked={scope === "site"} onChange={() => setScope("site")} /> Whole site
+              </label>
+              <label className="flex items-center gap-1">
+                <input type="radio" checked={scope === "page"} onChange={() => setScope("page")} /> Only “{pageTitle}”
+              </label>
+            </div>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busy}
+              onClick={() =>
+                run(() => staffDesignAction({ projectId: project.id, to: "design_generating", instructions: instructions || undefined, onlyPage: scope === "page" ? slug : undefined }), () => setInstructions(""))
+              }
+            >
+              <Wand2 size={14} /> Regenerate
+            </Button>
+          </div>
+        </details>
+      </div>
+    );
+  }
+
+  if (staff && s === "design_revision") {
+    return (
+      <div className="space-y-2">
+        <div className="text-sm font-medium">
+          Client requested changes <span className="text-muted">(round {project.revisionRound} of {project.revisionLimit})</span>
+        </div>
+        <Button className="w-full" disabled={busy || openCount === 0} onClick={() => run(() => staffDesignAction({ projectId: project.id, to: "design_generating" }))}>
+          <Sparkles size={16} /> Apply {openCount} comment{openCount === 1 ? "" : "s"} with AI
+        </Button>
+        <Button className="w-full" variant="secondary" disabled={busy} onClick={() => run(() => staffDesignAction({ projectId: project.id, to: "design_internal_review" }))}>
+          Mark revision done (manual)
+        </Button>
+      </div>
+    );
+  }
+
+  if (s === "design_client_review") {
+    if (!clientCanDecide) return <p className="text-sm text-muted">Waiting for the client to review. {approved.size}/{design?.pages.length ?? 0} pages approved.</p>;
+    return (
+      <div className="space-y-3">
+        <div className="flex items-center justify-between text-sm">
+          <span className="font-medium">Your review</span>
+          <span className="text-muted">
+            {approved.size}/{design?.pages.length} pages approved
+          </span>
+        </div>
+        {approved.has(slug) ? (
+          <p className="flex items-center gap-2 text-sm text-success">
+            <CheckCircle2 size={16} /> “{pageTitle}” approved
+          </p>
+        ) : (
+          <Button className="w-full" variant="secondary" disabled={busy} onClick={() => design && run(() => approvePage(project.id, design.id, slug))}>
+            <Check size={16} /> Approve “{pageTitle}”
+          </Button>
+        )}
+        <Button className="w-full" disabled={busy || !allApproved} onClick={() => design && run(() => approveDesign(project.id, design.id))} title={allApproved ? undefined : "Approve every page first"}>
+          <CheckCircle2 size={16} /> Approve whole design
+        </Button>
+        <div className="border-t border-border pt-3">
+          <Button className="w-full" variant="ghost" disabled={busy || openCount === 0 || roundsLeft <= 0} onClick={() => design && run(() => requestDesignChanges(project.id, design.id))}>
+            Request changes ({openCount} comment{openCount === 1 ? "" : "s"})
+          </Button>
+          <p className="mt-1 text-center text-xs text-muted">
+            {roundsLeft > 0 ? `${roundsLeft} revision round${roundsLeft === 1 ? "" : "s"} left` : "No revision rounds left — contact your project manager."}
+          </p>
+          {admin && roundsLeft <= 0 && (
+            <Button size="sm" variant="secondary" className="mt-2 w-full" disabled={busy} onClick={() => run(() => grantExtraRound(project.id))}>
+              Grant +1 revision round
+            </Button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return <p className="text-sm text-muted">Status: {STATUS_LABELS[s]}</p>;
+}

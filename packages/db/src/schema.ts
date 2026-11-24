@@ -15,6 +15,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import { PROJECT_STATUSES, ROLES } from "@acfb/shared";
+import type { DesignSpec } from "@acfb/design-spec";
 
 const timestamps = {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -148,6 +149,10 @@ export const projects = pgTable(
     revisionRound: integer("revision_round").notNull().default(0),
     revisionLimit: integer("revision_limit").notNull().default(2),
     assignedTo: text("assigned_to").references(() => user.id),
+    /** Design version the client approved (locked; the build uses it). */
+    approvedDesignId: uuid("approved_design_id"),
+    /** Design version currently shown for review. */
+    currentDesignId: uuid("current_design_id"),
     ...timestamps,
   },
   (t) => [index("projects_org_status_idx").on(t.organizationId, t.status), index("projects_client_idx").on(t.clientId)],
@@ -301,4 +306,77 @@ export const notifications = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("notifications_user_idx").on(t.userId, t.readAt)],
+);
+
+/* ---------------- Design (Phase 2) ---------------- */
+
+export const designSourceEnum = pgEnum("design_source", ["ai_generate", "ai_revision", "starter", "manual_edit", "agent_edit"]);
+export const designStatusEnum = pgEnum("design_status", ["generating", "ready", "failed", "superseded"]);
+
+export interface DesignIssue {
+  level: "error" | "warning";
+  path: string;
+  message: string;
+}
+
+export interface AiUsage {
+  provider: string;
+  model: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  durationMs: number;
+  calls: number;
+}
+
+/** Immutable design versions (full Design Spec per row). */
+export const designs = pgTable(
+  "designs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id),
+    version: integer("version").notNull(),
+    spec: jsonb("spec").$type<DesignSpec>(),
+    source: designSourceEnum("source").notNull(),
+    parentDesignId: uuid("parent_design_id"),
+    status: designStatusEnum("status").notNull().default("generating"),
+    /** Validation warnings + self-review notes for the Admin. */
+    issues: jsonb("issues").$type<DesignIssue[]>().notNull().default([]),
+    selfReview: jsonb("self_review").$type<{ loops: number; fixed: string[]; remaining: string[] }>(),
+    /** { [pageSlug]: { "375": key, "768": key, "1440": key } } — S3 keys */
+    screenshots: jsonb("screenshots").$type<Record<string, Record<string, string>>>(),
+    aiUsage: jsonb("ai_usage").$type<AiUsage>(),
+    error: text("error"),
+    createdBy: text("created_by"),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex("designs_project_version_uq").on(t.projectId, t.version)],
+);
+
+export const designComments = pgTable(
+  "design_comments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id),
+    designId: uuid("design_id")
+      .notNull()
+      .references(() => designs.id),
+    pageSlug: text("page_slug").notNull(),
+    sectionId: text("section_id"),
+    /** Pin position inside the section, in % of its box, plus the viewport it was made on. */
+    anchor: jsonb("anchor").$type<{ xPct: number; yPct: number; viewport: number }>(),
+    body: text("body").notNull(),
+    authorId: text("author_id")
+      .notNull()
+      .references(() => user.id),
+    parentId: uuid("parent_id"),
+    round: integer("round").notNull().default(0),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    resolvedInDesignId: uuid("resolved_in_design_id"),
+    ...timestamps,
+  },
+  (t) => [index("design_comments_project_idx").on(t.projectId), index("design_comments_design_idx").on(t.designId)],
 );

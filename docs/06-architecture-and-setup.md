@@ -150,8 +150,8 @@ Disk: ~20–30 GB for images, volumes, and backups. Old demo sites can be archiv
 ```bash
 # AI
 GEMINI_API_KEY=            # you fill this in — never commit
-AI_MODEL_DESIGN=           # latest Gemini Pro available on the key
-AI_MODEL_FAST=             # latest Gemini Flash
+AI_MODEL_DESIGN=gemini-pro-latest    # alias for the newest stable Pro (gemini-1.5-* are retired)
+AI_MODEL_FAST=gemini-flash-latest
 # WordPress
 ACF_PRO_KEY=               # you fill this in — never commit
 # App

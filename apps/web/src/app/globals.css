@@ -1,4 +1,6 @@
 @import "tailwindcss";
+/* Site section library (preview renderer) */
+@source "../../../../packages/sections/src";
 
 :root {
   --background: #f6f7f9;

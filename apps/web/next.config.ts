@@ -6,7 +6,7 @@ import path from "node:path";
 const nextConfig: NextConfig = {
   // Every page in this app depends on the signed-in user, so rendering stays
   // fully dynamic. (cacheComponents / partialPrefetching are off on purpose.)
-  transpilePackages: ["@acfb/db", "@acfb/shared", "@acfb/industries"],
+  transpilePackages: ["@acfb/db", "@acfb/shared", "@acfb/industries", "@acfb/design-spec", "@acfb/sections", "@acfb/ai"],
   serverExternalPackages: ["@temporalio/client", "pg"],
   turbopack: {
     root: path.resolve(process.cwd(), "../.."),

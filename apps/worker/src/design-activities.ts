@@ -1,0 +1,200 @@
+/**
+ * Design activities (Phase 2): generate / revise a design version, screenshot it,
+ * and let the AI review its own screenshots.
+ */
+import { chromium } from "playwright";
+import {
+  aiConfigured,
+  buildDesignInput,
+  generateDesignWithAI,
+  reviseDesignWithAI,
+  selfReviewWithAI,
+  starterDesign,
+  type AiUsageTotals,
+} from "@acfb/ai";
+import { validateSpec, type DesignSpec } from "@acfb/design-spec";
+import type { Answers } from "@acfb/industries";
+import { signPreviewToken } from "@acfb/shared/sign";
+import {
+  and,
+  db,
+  designComments,
+  designs,
+  desc,
+  eq,
+  formSubmissions,
+  isNull,
+  max,
+  projects,
+  writeAudit,
+  type AiUsage,
+  type DesignIssue,
+} from "@acfb/db";
+import { getObjectBytes, putObject } from "./storage";
+
+const APP_URL = process.env.APP_URL ?? "http://localhost:3000";
+export const SCREEN_WIDTHS = [1440, 768, 375] as const;
+
+export type DesignMode = "new" | "regenerate" | "revise";
+
+export interface CreateDesignInput {
+  projectId: string;
+  mode: DesignMode;
+  instructions?: string;
+  onlyPage?: string;
+  actorId?: string | null;
+}
+
+export type CreateDesignResult = { ok: true; designId: string; usedAi: boolean } | { ok: false; error: string; designId?: string };
+
+function toUsage(u: AiUsageTotals): AiUsage {
+  return { provider: u.provider, model: u.model, inputTokens: u.inputTokens, outputTokens: u.outputTokens, durationMs: u.durationMs, calls: u.calls };
+}
+
+export async function createDesignVersion(input: CreateDesignInput): Promise<CreateDesignResult> {
+  const project = await db.query.projects.findFirst({ where: eq(projects.id, input.projectId) });
+  if (!project) return { ok: false, error: "Project not found" };
+  const sub = await db.query.formSubmissions.findFirst({
+    where: and(eq(formSubmissions.projectId, project.id), eq(formSubmissions.isDraft, false)),
+    orderBy: desc(formSubmissions.version),
+  });
+  if (!sub) return { ok: false, error: "No submitted CC form" };
+  const brief = buildDesignInput(sub.data as Answers);
+  const prev = project.currentDesignId ? await db.query.designs.findFirst({ where: eq(designs.id, project.currentDesignId) }) : undefined;
+
+  const [{ v } = { v: 0 }] = await db.select({ v: max(designs.version) }).from(designs).where(eq(designs.projectId, project.id));
+  const useAi = aiConfigured();
+  const source = input.mode === "revise" ? "ai_revision" : useAi ? "ai_generate" : "starter";
+  const [row] = await db
+    .insert(designs)
+    .values({ projectId: project.id, version: (v ?? 0) + 1, source, parentDesignId: prev?.id ?? null, status: "generating", createdBy: input.actorId ?? null })
+    .returning();
+  if (!row) return { ok: false, error: "Could not create design row" };
+
+  try {
+    let spec: DesignSpec;
+    let issues: DesignIssue[] = [];
+    let usage: AiUsage | undefined;
+
+    if (input.mode === "revise") {
+      if (!useAi) throw new Error("Applying comments needs Gemini. Add GEMINI_API_KEY and AI_MODEL_DESIGN to .env.");
+      if (!prev?.spec) throw new Error("No current design to revise");
+      const open = await db.query.designComments.findMany({
+        where: and(eq(designComments.designId, prev.id), isNull(designComments.resolvedAt), isNull(designComments.parentId)),
+      });
+      if (open.length === 0) throw new Error("There are no open comments to apply");
+      const res = await reviseDesignWithAI(prev.spec, open.map((c) => ({ pageSlug: c.pageSlug, sectionId: c.sectionId, note: c.body })), brief);
+      spec = res.spec;
+      issues = [...res.issues, ...res.summary.map((s) => ({ level: "warning" as const, path: "revision", message: s }))];
+      usage = toUsage(res.usage);
+      await db
+        .update(designComments)
+        .set({ resolvedAt: new Date(), resolvedInDesignId: row.id })
+        .where(and(eq(designComments.designId, prev.id), isNull(designComments.resolvedAt)));
+    } else if (useAi) {
+      const res = await generateDesignWithAI(brief, { instructions: input.instructions, onlyPage: input.onlyPage, base: prev?.spec ?? undefined });
+      spec = res.spec;
+      issues = res.issues;
+      usage = toUsage(res.usage);
+    } else {
+      spec = starterDesign(brief);
+      const v2 = validateSpec(spec);
+      issues = [
+        { level: "warning", path: "", message: "Starter design (Gemini not configured) — content comes straight from the CC form." },
+        ...(input.instructions ? [{ level: "warning" as const, path: "", message: "Instructions were ignored: they need Gemini." }] : []),
+        ...v2.issues,
+      ];
+    }
+
+    await db.transaction(async (tx) => {
+      await tx.update(designs).set({ spec, issues, aiUsage: usage, status: "ready" }).where(eq(designs.id, row.id));
+      if (prev) await tx.update(designs).set({ status: "superseded" }).where(eq(designs.id, prev.id));
+      await tx.update(projects).set({ currentDesignId: row.id }).where(eq(projects.id, project.id));
+      await writeAudit(tx, {
+        organizationId: project.organizationId,
+        actorType: useAi ? "ai_agent" : "system",
+        actorId: null,
+        action: input.mode === "revise" ? "design.revised" : "design.generated",
+        entityType: "project",
+        entityId: project.id,
+        after: { designId: row.id, version: row.version, source, pages: spec.pages.length },
+        meta: { mode: input.mode, instructions: input.instructions ?? null, onlyPage: input.onlyPage ?? null, usage: usage ?? null },
+      });
+    });
+    return { ok: true, designId: row.id, usedAi: useAi };
+  } catch (e) {
+    const error = (e as Error).message.slice(0, 1000);
+    await db.update(designs).set({ status: "failed", error }).where(eq(designs.id, row.id));
+    return { ok: false, error, designId: row.id };
+  }
+}
+
+/** Renders every page at 1440 / 768 / 375 and stores full-page PNGs. */
+export async function screenshotDesign({ designId }: { designId: string }): Promise<Record<string, Record<string, string>>> {
+  const d = await db.query.designs.findFirst({ where: eq(designs.id, designId) });
+  if (!d?.spec) throw new Error("Design not found");
+  const project = await db.query.projects.findFirst({ where: eq(projects.id, d.projectId) });
+  const token = signPreviewToken(d.projectId, 15 * 60);
+  const browser = await chromium.launch();
+  const shots: Record<string, Record<string, string>> = {};
+  try {
+    for (const width of SCREEN_WIDTHS) {
+      const page = await browser.newPage({ viewport: { width, height: 900 }, deviceScaleFactor: 1 });
+      for (const p of d.spec.pages) {
+        await page.goto(`${APP_URL}/render/${designId}/${p.slug}?k=${encodeURIComponent(token)}`, { waitUntil: "networkidle", timeout: 45_000 });
+        await page.evaluate(() => document.fonts.ready);
+        const png = await page.screenshot({ fullPage: true, type: "png" });
+        const key = `org/${project?.organizationId}/projects/${d.projectId}/designs/${designId}/${p.slug}-${width}.png`;
+        await putObject(key, png, "image/png");
+        (shots[p.slug] ??= {})[String(width)] = key;
+      }
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+  }
+  await db.update(designs).set({ screenshots: shots }).where(eq(designs.id, designId));
+  return shots;
+}
+
+/**
+ * AI looks at its own screenshots (desktop + mobile) and fixes high/medium issues
+ * in place (same design version). Returns whether the spec changed.
+ */
+export async function selfReviewDesign({ designId, loop }: { designId: string; loop: number }): Promise<{ changed: boolean; skipped?: string }> {
+  if (!aiConfigured()) return { changed: false, skipped: "Gemini not configured" };
+  const d = await db.query.designs.findFirst({ where: eq(designs.id, designId) });
+  if (!d?.spec || !d.screenshots) return { changed: false, skipped: "No screenshots" };
+  const sub = await db.query.formSubmissions.findFirst({
+    where: and(eq(formSubmissions.projectId, d.projectId), eq(formSubmissions.isDraft, false)),
+    orderBy: desc(formSubmissions.version),
+  });
+  const brief = buildDesignInput((sub?.data ?? {}) as Answers);
+
+  const shots = await Promise.all(
+    Object.entries(d.screenshots).map(async ([pageSlug, byWidth]) => ({
+      pageSlug,
+      desktop: await getObjectBytes(byWidth["1440"]!),
+      mobile: await getObjectBytes(byWidth["375"]!),
+    })),
+  );
+  const review = await selfReviewWithAI(shots, d.spec);
+  const prevReview = d.selfReview ?? { loops: 0, fixed: [], remaining: [] };
+  if (review.notes.length === 0) {
+    await db.update(designs).set({ selfReview: { ...prevReview, loops: loop, remaining: review.all.map((i) => `${i.pageSlug}: ${i.problem}`) } }).where(eq(designs.id, designId));
+    return { changed: false };
+  }
+  const fixed = await reviseDesignWithAI(d.spec, review.notes, brief);
+  const usage = d.aiUsage
+    ? { ...d.aiUsage, calls: d.aiUsage.calls + review.usage.calls + fixed.usage.calls, inputTokens: (d.aiUsage.inputTokens ?? 0) + review.usage.inputTokens + fixed.usage.inputTokens, outputTokens: (d.aiUsage.outputTokens ?? 0) + review.usage.outputTokens + fixed.usage.outputTokens }
+    : toUsage(review.usage);
+  await db
+    .update(designs)
+    .set({
+      spec: fixed.spec,
+      aiUsage: usage,
+      selfReview: { loops: loop, fixed: [...prevReview.fixed, ...review.notes.map((n) => `${n.pageSlug}: ${n.note}`)], remaining: [] },
+    })
+    .where(eq(designs.id, designId));
+  return { changed: true };
+}

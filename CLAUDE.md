@@ -19,6 +19,8 @@ Platform that turns a client's Content Creation (CC) form into an AI-designed, A
 - Take a snapshot before any destructive WordPress operation (agent edit, restore, rebuild).
 - AI output is always validated against the Zod schema in `packages/design-spec`; invalid → retry (max 3) → fail visibly.
 - AI never invents facts (prices, credentials, reviews, awards) — use `[[NEEDS CONTENT: ...]]`.
+- Keep Gemini output schemas small: one page of content or one section per call. A schema covering a whole page of sections + tokens is rejected ("too many states"). Gemini also doesn't enforce max lengths — `repairToSchema` in `packages/ai` trims/fixes before validating.
+- Every AI step needs a non-AI fallback (starter design / starter section) so a single bad response never fails a whole design.
 - Each section = Zod schema + React component (`packages/sections`) + PHP template/ACF layout (`packages/acf-compiler`). Change all three together.
 - ACF field keys are stable: `field_acfb_{section}_{field}`.
 - Tenant isolation through `organization_id` + Postgres RLS on every tenant table.

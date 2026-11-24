@@ -67,6 +67,7 @@ export const TRANSITIONS: readonly TransitionRule[] = [
   { from: "design_internal_review", to: "design_generating", roles: STAFF, label: "Regenerate design" },
   { from: "design_internal_review", to: "design_client_review", roles: STAFF, label: "Send preview to client" },
   { from: "design_client_review", to: "design_revision", roles: CLIENT_OR_ADMIN, label: "Request design changes" },
+  { from: "design_revision", to: "design_generating", roles: STAFF, label: "Apply revision with AI" },
   { from: "design_revision", to: "design_internal_review", roles: STAFF, label: "Revision applied" },
   { from: "design_client_review", to: "design_approved", roles: CLIENT_OR_ADMIN, label: "Approve design" },
 

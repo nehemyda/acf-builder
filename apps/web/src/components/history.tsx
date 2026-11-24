@@ -16,6 +16,12 @@ export function describeAudit(action: string, after: unknown, meta: unknown): st
     return `${label ?? "Status changed"} → ${to ? STATUS_LABELS[to] : "?"}`;
   }
   if (action === "asset.uploaded") return `Uploaded ${(after as { fileName?: string })?.fileName ?? "a file"}`;
+  if (action === "design.generated" || action === "design.revised") {
+    const a = after as { version?: number; source?: string };
+    const kind = a.source === "starter" ? "Starter design" : action === "design.revised" ? "AI revision" : "AI design";
+    return `${kind} v${a.version ?? "?"} created`;
+  }
+  if (action === "project.revision_round_granted") return "Extra revision round granted";
   return ACTION_LABELS[action] ?? action;
 }
 

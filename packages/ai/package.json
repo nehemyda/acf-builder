@@ -1,0 +1,19 @@
+{
+  "name": "@acfb/ai",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@acfb/design-spec": "workspace:^",
+    "@acfb/industries": "workspace:^",
+    "@ai-sdk/google": "^4.0.125",
+    "ai": "^7.0.181",
+    "zod": "^4.6.7"
+  }
+}

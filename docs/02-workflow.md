@@ -26,7 +26,8 @@ stateDiagram-v2
     design_internal_review --> design_client_review: Admin sends preview
 
     design_client_review --> design_revision: Client requests changes
-    design_revision --> design_internal_review: Revision applied (AI or Designer)
+    design_revision --> design_generating: Staff applies comments with AI
+    design_revision --> design_internal_review: Revision done manually
     design_client_review --> design_approved: Client approves all pages
 
     design_approved --> provisioning: auto
@@ -59,7 +60,7 @@ stateDiagram-v2
 | `rejected` | — | Reason shown to client | Notify client; project closed |
 | `approved` | System | — | Start design workflow |
 | `design_generating` | System | Progress bar ("Designing Home page…") | AI generates spec → validate → render → vision self-review |
-| `design_failed` | Admin | Error + Retry button | Notify Admin |
+| `design_failed` | Admin | Error + Retry button | Notify Admin. Retry repeats the failed run (generate or revise) |
 | `design_internal_review` | Admin / Designer | Preview + editor; regenerate page/section | — |
 | `design_client_review` | Client | Preview link, device toggle, pin comments, approve per page | Notify client; link expires in 14 days |
 | `design_revision` | Admin / Designer | Comment list; "Apply with AI" per comment | Revision round +1 |
