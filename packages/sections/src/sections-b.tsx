@@ -6,7 +6,7 @@ type Props<T extends S["type"]> = { s: Extract<S, { type: T }>; ctx: RenderCtx }
 
 function Stars({ n }: { n: number }) {
   return (
-    <div className="flex gap-0.5 text-(--c-accent)" aria-label={`${n} out of 5 stars`}>
+    <div className="flex gap-0.5 text-(--c-accent)" role="img" aria-label={`${n} out of 5 stars`}>
       {Array.from({ length: 5 }, (_, i) => (
         <Star key={i} size={16} fill={i < n ? "currentColor" : "none"} />
       ))}

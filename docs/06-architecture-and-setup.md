@@ -269,3 +269,17 @@ discard / failure / 7-day timeout → restore the pre_agent snapshot
 Operations: `edit_section`, `add_section`, `remove_section`, `update_tokens`, `update_header`, `update_footer`.
 The agent cannot add or delete pages, run code, install plugins or touch users; it refuses such requests.
 Every step is logged in `agent_actions` (append-only).
+
+## 12. Launch, publish, photos, health (Phase 5, as built)
+
+```
+ready_for_launch → launching → live          (failure → back to ready_for_launch, staging untouched)
+```
+
+| Action | What happens |
+|---|---|
+| **Launch** (Admin) | snapshot staging "as launched" → create live env (`{slug}.acfb.localhost`, own DB + container, `WP_ENVIRONMENT_TYPE=production`) → copy DB (URLs rewritten with `wp search-replace`) + wp-content + ACF license → `blog_public=1` → smoke check → snapshot live "launch" |
+| **Publish staging → live** (Admin, after launch) | snapshot live → copy staging → check → snapshot "published"; any failure restores live automatically |
+| **Stock photos** | Unsplash (`UNSPLASH_ACCESS_KEY`) → Pexels (`PEXELS_API_KEY`); filled after design generation and via the agent ("replace the placeholder images"). Without a key, placeholders stay (Openverse public-domain is opt-in with `STOCK_PHOTOS_OPENVERSE=1`: results were mostly government archive photos). Saved as project assets with credit + license. |
+| **Health** | `/admin/health`: Postgres, Redis, S3, Temporal + worker pollers, Mailpit, MariaDB, Traefik, and which keys are set (read from `.env` fresh) |
+| **Demo backup** | `pnpm demo:seed` builds the fictional "Golden Fork Trattoria" through the real pipeline and stops at *Ready for launch* |

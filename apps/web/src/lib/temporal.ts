@@ -76,3 +76,19 @@ export async function signalWorkflow(workflowId: string, signal: string, arg: un
   const client = await getClient();
   await client.workflow.getHandle(workflowId).signal(signal, arg);
 }
+
+/** Health: is Temporal reachable, and is at least one worker polling our task queue? */
+export async function temporalHealth(): Promise<{ ok: boolean; workers: number; error?: string }> {
+  try {
+    const client = await getClient();
+    const res = await client.workflowService.describeTaskQueue({
+      namespace: process.env.TEMPORAL_NAMESPACE ?? "default",
+      taskQueue: { name: TASK_QUEUE },
+      taskQueueType: 1, // workflow task queue
+    });
+    const workers = res.pollers?.length ?? 0;
+    return { ok: workers > 0, workers, error: workers ? undefined : "No worker is polling — run pnpm dev" };
+  } catch (e) {
+    return { ok: false, workers: 0, error: (e as Error).message.slice(0, 120) };
+  }
+}

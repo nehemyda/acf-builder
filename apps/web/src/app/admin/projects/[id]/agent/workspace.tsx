@@ -27,6 +27,7 @@ const EXAMPLES = [
   "Make the Book Appointment buttons green and add an FAQ about insurance on the home page",
   "Use a warmer, friendlier tone in the home page hero",
   "Change the footer background to the brand color",
+  "Replace the placeholder images with real photos",
 ];
 
 const STATUS: Record<string, { label: string; tone: "neutral" | "primary" | "success" | "warning" | "danger" }> = {
@@ -45,6 +46,7 @@ const OP_LABEL: Record<string, string> = {
   update_tokens: "Update colors / fonts",
   update_header: "Update header",
   update_footer: "Update footer",
+  fill_stock_photos: "Add stock photos",
 };
 
 function show(v: unknown): string {

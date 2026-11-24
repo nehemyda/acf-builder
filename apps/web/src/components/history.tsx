@@ -26,6 +26,9 @@ export function describeAudit(action: string, after: unknown, meta: unknown): st
   if (action === "site.credentials_viewed") return "WordPress password viewed";
   if (action === "snapshot.created") return "Manual snapshot taken";
   if (action === "snapshot.restored") return "Snapshot restored";
+  if (action === "site.launched") return "Site launched (live)";
+  if (action === "site.published") return "Staging published to live";
+  if (action === "site.publish_failed") return "Publish to live failed (live restored)";
   if (action === "agent.change_applied") return `AI change approved: “${String((after as { request?: string })?.request ?? "").slice(0, 60)}”`;
   if (action === "agent.change_discarded") return `AI change discarded: “${String((after as { request?: string })?.request ?? "").slice(0, 60)}”`;
   return ACTION_LABELS[action] ?? action;

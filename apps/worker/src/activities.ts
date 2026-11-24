@@ -2,7 +2,7 @@ import nodemailer from "nodemailer";
 import { db, memberships, notifications, projects, sql, user, writeAudit, and, eq, inArray } from "@acfb/db";
 import { findTransition, type ProjectStatus, type Role, type TransitionRequest } from "@acfb/shared";
 
-export { createDesignVersion, screenshotDesign, selfReviewDesign } from "./design-activities";
+export { createDesignVersion, fillDesignPhotos, screenshotDesign, selfReviewDesign } from "./design-activities";
 
 const APP_URL = process.env.APP_URL ?? "http://localhost:3000";
 
@@ -98,7 +98,12 @@ function noteFor(p: ProjectRow, from: ProjectStatus, req: TransitionRequest): No
     case "qa_failed":
       return { audience: "staff", title: `QA failed: ${p.name}`, body: `${req.reason ?? "Some checks failed."} Open the QA report to see what needs fixing.`, path: `/admin/projects/${p.id}/qa` };
     case "ready_for_launch":
+      if (from === "launching") {
+        return { audience: "staff", title: `Launch failed: ${p.name}`, body: `${req.reason ?? "See the project for details."} Staging is unchanged; you can launch again.`, path: `/admin/projects/${p.id}` };
+      }
       return { audience: "staff", title: `Ready for launch: ${p.name}`, body: `All QA checks passed for "${p.name}".`, path: `/admin/projects/${p.id}/qa` };
+    case "live":
+      return { audience: "client", title: "Your website is live 🎉", body: `"${p.name}" has been launched. Thank you for building it with us!`, path: `/portal/projects/${p.id}` };
     default:
       return null;
   }

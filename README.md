@@ -13,7 +13,9 @@ Everything runs locally on one Mac. Planning docs: [docs/README.md](docs/README.
 
 **Phase 4 (QA + AI agent) — done:** automated QA after every build and AI edit (visual parity at 3 widths, axe accessibility, Lighthouse on every page, SEO basics, internal links, real contact-form submission checked in Mailpit, PHP/console errors, missing-content placeholders) with a QA report page; AI edit agent (plain-language request → typed plan → snapshot → staging deploy → field diff + before/after screenshots → approve or discard/restore), durable approval wait in Temporal, append-only agent log. QA caught and fixed 3 real accessibility/SEO bugs in the generated sites.
 
-**Next — Phase 5 (Demo polish):** launch to a "live" environment, stock photos (needs an Unsplash/Pexels key), demo seed data and script rehearsal.
+**Phase 5 (Launch + demo) — done:** Launch (staging → separate live site with URL rewrite, search engines on, snapshots) and Publish staging → live with automatic rollback; stock photos from Unsplash/Pexels (key in `.env`); System health page; `pnpm demo:seed` backup project; demo script v1.0 (docs/07). Agent guardrails: broken links introduced by the AI are repaired or rejected.
+
+**After the demo (needs cloud):** real domains + SSL, Kubernetes, billing (Stripe), care plans / scheduled updates, white-label agencies, Postgres row-level security.
 
 ## Run it
 
@@ -46,6 +48,7 @@ First time only:
 ```bash
 cp .env.example .env   # then set APP_ENCRYPTION_KEY and BETTER_AUTH_SECRET (openssl rand -base64 32)
 pnpm install && pnpm db:migrate && pnpm db:seed
+pnpm demo:seed     # optional: builds the "Golden Fork" demo backup project (~10 min)
 ```
 
 Demo logins are created by the seed — see `apps/web/scripts/seed.ts` (local test accounts only).
@@ -61,6 +64,8 @@ Demo logins are created by the seed — see `apps/web/scripts/seed.ts` (local te
 | Redis | localhost:**6380** |
 | S3 API (SeaweedFS) | http://localhost:9000 |
 | WordPress sites (Traefik) | http://{slug}-staging.acfb.localhost:8088 (dashboard: http://localhost:8089) |
+| Live sites | http://{slug}.acfb.localhost:8088 |
+| System health | http://localhost:3000/admin/health |
 | MariaDB | localhost:3307 |
 
 ## Layout

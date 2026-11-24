@@ -121,7 +121,12 @@ export async function agentApplyStep({ sessionId }: { sessionId: string }) {
   if (!base?.spec) throw new Error("Base design missing");
   const input = await brief(project.id);
 
-  const res = await executeAgentPlan(base.spec, s.plan as never, input, (tool, i, o, ok, ms) => log(sessionId, tool, i, o, ok, ms));
+  const { fillStockPhotos } = await import("../photos");
+  const res = await executeAgentPlan(base.spec, s.plan as never, input, (tool, i, o, ok, ms) => log(sessionId, tool, i, o, ok, ms), async (spec) => {
+    const r = await fillStockPhotos(spec, project.id);
+    if (r.filled === 0 && r.errors[0]) throw new Error(r.errors[0]);
+    return `${r.filled} photo(s) added${r.provider ? ` from ${r.provider}` : ""}${r.failed ? `, ${r.failed} left as placeholders` : ""}`;
+  });
   const changes = diffSpecs(base.spec, res.spec);
   if (changes.length === 0) throw new Error("The agent's edits produced no changes to the site.");
 

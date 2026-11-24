@@ -53,9 +53,28 @@ export async function restoreSiteSnapshot(projectId: string, snapshotId: string)
   try {
     const { u, p, env } = await siteFor(projectId);
     if (env.currentStep) return { ok: false, error: `The site is busy (${env.currentStep}). Try again in a moment.` };
-    const snap = await db.query.snapshots.findFirst({ where: and(eq(snapshots.id, snapshotId), eq(snapshots.environmentId, env.id)) });
-    if (!snap) return { ok: false, error: "Snapshot not found" };
-    await startWorkflow("restoreSiteWorkflow", `restore-${env.id}-${randomUUID()}`, { projectId: p.id, envId: env.id, snapshotId: snap.id, actorId: u.id });
+    // A snapshot may belong to staging or live; restore it into its own environment.
+    const snap = await db.query.snapshots.findFirst({ where: eq(snapshots.id, snapshotId) });
+    const target = snap ? await db.query.siteEnvironments.findFirst({ where: and(eq(siteEnvironments.id, snap.environmentId), eq(siteEnvironments.siteId, env.siteId)) }) : undefined;
+    if (!snap || !target) return { ok: false, error: "Snapshot not found" };
+    if (target.currentStep) return { ok: false, error: `The ${target.name} site is busy (${target.currentStep}).` };
+    await startWorkflow("restoreSiteWorkflow", `restore-${target.id}-${randomUUID()}`, { projectId: p.id, envId: target.id, snapshotId: snap.id, actorId: u.id });
+    revalidatePath(`/admin/projects/${p.id}`);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+}
+
+/** After launch: copy staging (e.g. approved AI edits) to live. Live is snapshotted first. */
+export async function publishToLive(projectId: string): Promise<Result> {
+  try {
+    const { u, p, env, site } = await siteFor(projectId);
+    if (p.status !== "live") return { ok: false, error: "Launch the site first." };
+    const live = await db.query.siteEnvironments.findFirst({ where: and(eq(siteEnvironments.siteId, site.id), eq(siteEnvironments.name, "live")) });
+    if (!live) return { ok: false, error: "No live environment" };
+    if (env.currentStep || live.currentStep) return { ok: false, error: "The site is busy. Try again in a moment." };
+    await startWorkflow("publishSiteWorkflow", `publish-${live.id}-${randomUUID()}`, { projectId: p.id, actorId: u.id });
     revalidatePath(`/admin/projects/${p.id}`);
     return { ok: true };
   } catch (e) {

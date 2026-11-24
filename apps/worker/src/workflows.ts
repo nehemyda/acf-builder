@@ -20,22 +20,31 @@ const { loadProject, applyTransition } = wf.proxyActivities<typeof activities>({
 // Design generation creates rows and calls the AI — no automatic retries.
 const { createDesignVersion } = wf.proxyActivities<typeof activities>({
   startToCloseTimeout: "15 minutes",
+  heartbeatTimeout: "40 seconds",
+  retry: { maximumAttempts: 1 },
+});
+const { fillDesignPhotos } = wf.proxyActivities<typeof activities>({
+  startToCloseTimeout: "10 minutes",
+  heartbeatTimeout: "40 seconds",
   retry: { maximumAttempts: 1 },
 });
 const { screenshotDesign, selfReviewDesign } = wf.proxyActivities<typeof activities>({
   startToCloseTimeout: "10 minutes",
+  heartbeatTimeout: "40 seconds",
   retry: { maximumAttempts: 2 },
 });
 
 // Site steps: Docker / WP-CLI / Composer. Idempotent, so a couple of retries are safe.
 const site = wf.proxyActivities<typeof activities>({
   startToCloseTimeout: "15 minutes",
+  heartbeatTimeout: "40 seconds",
   retry: { maximumAttempts: 2, initialInterval: "5 seconds" },
 });
 
 // QA drives a browser + Lighthouse over every page; one attempt, generous timeout.
 const qa = wf.proxyActivities<typeof activities>({
   startToCloseTimeout: "30 minutes",
+  heartbeatTimeout: "40 seconds",
   retry: { maximumAttempts: 1 },
 });
 
@@ -147,10 +156,15 @@ export async function designWorkflow(job: DesignJob): Promise<CreateDesignResult
   const res = await createDesignVersion(job);
   if (!res.ok) return res;
   try {
+    // Real photos for image placeholders (best effort: placeholders stay if none found).
+    await fillDesignPhotos({ designId: res.designId }).catch(() => undefined);
     await screenshotDesign({ designId: res.designId });
     // Self-review is skipped for client-driven revisions (the client's comments are the review).
     if (job.mode !== "revise") {
-      for (let loop = 1; loop <= 2; loop++) {
+      // One self-review loop: a second rarely found anything and doubled design time.
+      // wf.patched keeps runs that started on the old 2-loop code deterministic on replay.
+      const maxLoops = wf.patched("single-self-review-loop") ? 1 : 2;
+      for (let loop = 1; loop <= maxLoops; loop++) {
         const r = await selfReviewDesign({ designId: res.designId, loop });
         if (!r.changed) break;
         await screenshotDesign({ designId: res.designId });
@@ -165,7 +179,7 @@ export async function designWorkflow(job: DesignJob): Promise<CreateDesignResult
 
 /* ---------------- Project workflow ---------------- */
 
-type Job = { kind: "system"; req: TransitionRequest } | { kind: "design"; job: DesignJob } | { kind: "provision" } | { kind: "build" } | { kind: "qa"; actorId: string | null };
+type Job = { kind: "system"; req: TransitionRequest } | { kind: "design"; job: DesignJob } | { kind: "provision" } | { kind: "build" } | { kind: "qa"; actorId: string | null } | { kind: "launch"; actorId: string | null };
 
 const SYS = { actorType: "system", actorId: null, actorRole: null } as const;
 
@@ -183,9 +197,11 @@ function designModeFor(from: ProjectStatus, lastMode: DesignMode | null): Design
  * (design generation) between human decisions.
  */
 export async function projectWorkflow({ projectId }: { projectId: string }): Promise<ProjectStatus> {
-  const initial = await loadProject(projectId);
-  let status: ProjectStatus = initial.status;
-  let previous: ProjectStatus | null = initial.previousStatus;
+  // Handlers are registered before the first await, so an update that arrives the
+  // instant the workflow starts waits for the status to load instead of being rejected.
+  let status: ProjectStatus = "draft";
+  let previous: ProjectStatus | null = null;
+  let loaded = false;
   let busy = false;
   const queue: Job[] = [];
   let lastMode: DesignMode | null = null;
@@ -193,7 +209,7 @@ export async function projectWorkflow({ projectId }: { projectId: string }): Pro
   wf.setHandler(statusQuery, () => status);
 
   async function transition(req: TransitionRequest): Promise<ProjectStatus> {
-    await wf.condition(() => !busy);
+    await wf.condition(() => loaded && !busy);
     busy = true;
     try {
       const err = checkTransition(status, req, previous);
@@ -221,6 +237,8 @@ export async function projectWorkflow({ projectId }: { projectId: string }): Pro
         queue.push({ kind: "build" });
       } else if (req.to === "qa") {
         queue.push({ kind: "qa", actorId: req.actorType === "user" ? req.actorId : null });
+      } else if (req.to === "launching") {
+        queue.push({ kind: "launch", actorId: req.actorType === "user" ? req.actorId : null });
       }
       return status;
     } finally {
@@ -230,10 +248,16 @@ export async function projectWorkflow({ projectId }: { projectId: string }): Pro
 
   wf.setHandler(transitionUpdate, (req) => transition(req), {
     validator: (req) => {
+      if (!loaded) return; // checked again inside transition() once loaded
       const err = checkTransition(status, req, previous);
       if (err) throw new Error(err);
     },
   });
+
+  const initial = await loadProject(projectId);
+  status = initial.status;
+  previous = initial.previousStatus;
+  loaded = true;
 
   // Resume automatic work if the workflow (re)starts in an in-between state.
   if (status === "approved") {
@@ -248,6 +272,8 @@ export async function projectWorkflow({ projectId }: { projectId: string }): Pro
     queue.push({ kind: "build" });
   } else if (status === "qa") {
     queue.push({ kind: "qa", actorId: null });
+  } else if (status === "launching") {
+    queue.push({ kind: "launch", actorId: null });
   }
 
   const done = () => TERMINAL_STATUSES.includes(status);
@@ -263,6 +289,13 @@ export async function projectWorkflow({ projectId }: { projectId: string }): Pro
       const res = await wf.executeChild(provisionSiteWorkflow, { args: [{ projectId }], workflowId: `provision-${projectId}-${wf.uuid4()}` });
       if (status === "provisioning") {
         await transition(res.ok ? { to: "building", ...SYS, meta: { envId: res.envId } } : { to: "build_failed", ...SYS, reason: res.error, meta: { error: res.error, step: "provisioning" } });
+      }
+      continue;
+    }
+    if (job.kind === "launch") {
+      const res = await wf.executeChild(launchSiteWorkflow, { args: [{ projectId, actorId: job.actorId }], workflowId: `launch-${projectId}-${wf.uuid4()}` });
+      if (status === "launching") {
+        await transition(res.ok ? { to: "live", ...SYS, meta: { liveEnvId: res.envId } } : { to: "ready_for_launch", ...SYS, reason: res.error, meta: { error: res.error } });
       }
       continue;
     }
@@ -309,6 +342,7 @@ export async function projectWorkflow({ projectId }: { projectId: string }): Pro
 
 const agent = wf.proxyActivities<typeof activities>({
   startToCloseTimeout: "20 minutes",
+  heartbeatTimeout: "40 seconds",
   retry: { maximumAttempts: 1 },
 });
 
@@ -340,4 +374,46 @@ export async function agentWorkflow({ sessionId }: { sessionId: string }): Promi
   const d = decision as AgentDecision | null;
   await agent.agentFinalizeStep({ sessionId, decision: got && d ? d.decision : "expired", actorId: d?.actorId ?? null });
   return got && d ? d.decision : "expired";
+}
+
+/* ---------------- Launch + publish (Phase 5) ---------------- */
+
+/** Provision live, copy staging → live, check it, snapshot it. */
+export async function launchSiteWorkflow({ projectId, actorId }: { projectId: string; actorId: string | null }): Promise<SiteResult> {
+  let liveId: string | undefined;
+  try {
+    const { stagingId } = await site.siteEnvIds({ projectId });
+    ({ envId: liveId } = await site.ensureLiveEnv({ projectId }));
+    await site.takeSnapshot({ envId: stagingId, reason: "launch", actorId, note: "Staging as launched" });
+    await site.provisionEnvironment({ envId: liveId });
+    await site.promoteToLive({ projectId });
+    await site.smokeCheck({ envId: liveId });
+    await site.takeSnapshot({ envId: liveId, reason: "launch", actorId, note: "First live version" });
+    await site.setProjectLiveSite({ projectId, status: "live" });
+    await site.auditSite({ projectId, action: "site.launched", actorId });
+    return { ok: true, envId: liveId };
+  } catch (e) {
+    await site.clearStep({ projectId }).catch(() => undefined);
+    return { ok: false, error: errText(e) };
+  }
+}
+
+/** After launch: push staging (e.g. approved AI edits) to live. Live is snapshotted first and restored on failure. */
+export async function publishSiteWorkflow({ projectId, actorId }: { projectId: string; actorId: string | null }): Promise<SiteResult> {
+  const { liveId } = await site.siteEnvIds({ projectId });
+  if (!liveId) return { ok: false, error: "The site has not been launched yet" };
+  const { snapshotId } = await site.takeSnapshot({ envId: liveId, reason: "pre_publish", actorId, note: "Live before publish", keepBusy: true });
+  try {
+    await site.promoteToLive({ projectId });
+    await site.smokeCheck({ envId: liveId });
+    await site.takeSnapshot({ envId: liveId, reason: "published", actorId, note: "Published from staging" });
+    await site.auditSite({ projectId, action: "site.published", actorId });
+    return { ok: true, envId: liveId };
+  } catch (e) {
+    const error = errText(e);
+    await site.restoreSnapshot({ snapshotId }).catch(() => undefined);
+    await site.clearStep({ projectId }).catch(() => undefined);
+    await site.auditSite({ projectId, action: "site.publish_failed", actorId, after: { error } });
+    return { ok: false, error: `${error} (live was restored to its previous version)` };
+  }
 }

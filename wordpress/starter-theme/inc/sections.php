@@ -281,7 +281,7 @@ function acfb_section_testimonials(array $s): void {
     $card = function ($it, string $extra = '') use ($bg) { ?>
       <figure class="<?= esc_attr(acfb_cx('flex flex-col rounded-(--radius) border p-6', acfb_on_color($bg) ? 'border-current/20 bg-white/5' : 'border-(--c-border) bg-(--c-bg) shadow-sm', $extra)) ?>">
         <?php if (!empty($it['rating'])) : $r = (int) $it['rating']; ?>
-          <div class="flex gap-0.5 text-(--c-accent)" aria-label="<?= esc_attr($r) ?> out of 5 stars"><?php for ($i = 0; $i < 5; $i++) echo acfb_icon('star', 16, '', $i < $r); ?></div>
+          <div class="flex gap-0.5 text-(--c-accent)" role="img" aria-label="<?= esc_attr($r) ?> out of 5 stars"><?php for ($i = 0; $i < 5; $i++) echo acfb_icon('star', 16, '', $i < $r); ?></div>
         <?php endif; ?>
         <blockquote class="mt-3 flex-1 text-lg leading-relaxed">“<?= acfb_e($it['quote'] ?? '') ?>”</blockquote>
         <figcaption class="mt-5">

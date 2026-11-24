@@ -14,6 +14,9 @@ Platform that turns a client's Content Creation (CC) form into an AI-designed, A
 ## Rules
 
 - `projects.status` changes **only** via the Temporal `ProjectWorkflow` (signals). UI/API never writes it directly.
+- In workflows, register signal/update handlers **before the first `await`** (an update sent right after start is otherwise rejected), and make handlers wait for state that loads later.
+- Changing what a workflow *does* (adding/removing/reordering activities or loops) must use `wf.patched("name")` so in-flight runs replay deterministically.
+- Workflow code is loaded by file path: `pnpm dev` watches `apps/worker/src` and `packages/shared`; restarting a long-running project workflow (terminate + start) is safe — it resumes from the DB status.
 - Every state-changing action writes an `audit_logs` row (actor: user / system / ai_agent).
 - `form_submissions`, `designs`, `approvals`, `audit_logs`, `agent_actions` are append-only.
 - Take a snapshot before any destructive WordPress operation (agent edit, restore, rebuild).

@@ -23,6 +23,7 @@ export const PROJECT_STATUSES = [
   "qa",
   "qa_failed",
   "ready_for_launch",
+  "launching",
   "live",
   "on_hold",
   "cancelled",
@@ -87,7 +88,9 @@ export const TRANSITIONS: readonly TransitionRule[] = [
   { from: "qa", to: "qa_failed", roles: SYSTEM, label: "QA failed" },
   { from: "qa_failed", to: "qa", roles: ADMIN, label: "Re-run QA" },
   { from: "qa", to: "ready_for_launch", roles: SYSTEM, label: "QA passed" },
-  { from: "ready_for_launch", to: "live", roles: ADMIN, label: "Launch" },
+  { from: "ready_for_launch", to: "launching", roles: ADMIN, label: "Launch" },
+  { from: "launching", to: "live", roles: SYSTEM, label: "Site is live" },
+  { from: "launching", to: "ready_for_launch", roles: SYSTEM, label: "Launch failed" },
 ];
 
 /** Any non-terminal status can go on hold or be cancelled by an Admin. */
@@ -162,6 +165,7 @@ export const STATUS_LABELS: Record<ProjectStatus, string> = {
   qa: "QA",
   qa_failed: "QA failed",
   ready_for_launch: "Ready for launch",
+  launching: "Launching",
   live: "Live",
   on_hold: "On hold",
   cancelled: "Cancelled",
@@ -185,7 +189,7 @@ export const PIPELINE_COLUMNS: { key: string; title: string; statuses: ProjectSt
     ],
   },
   { key: "build", title: "Build & QA", statuses: ["provisioning", "building", "build_failed", "qa", "qa_failed"] },
-  { key: "launch", title: "Launch", statuses: ["ready_for_launch", "live"] },
+  { key: "launch", title: "Launch", statuses: ["ready_for_launch", "launching", "live"] },
   { key: "closed", title: "On hold / closed", statuses: ["on_hold", "rejected", "cancelled"] },
 ];
 

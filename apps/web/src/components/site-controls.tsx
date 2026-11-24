@@ -2,9 +2,9 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Camera, CheckCircle2, Copy, ExternalLink, Eye, Globe, History, Loader2, RefreshCw, RotateCcw, XCircle } from "lucide-react";
+import { Camera, CheckCircle2, Copy, ExternalLink, Eye, Globe, History, Loader2, RefreshCw, Rocket, RotateCcw, Send, XCircle } from "lucide-react";
 import type { ProjectStatus } from "@acfb/shared";
-import { restoreSiteSnapshot, revealWpPassword, takeManualSnapshot } from "@/app/admin/site-actions";
+import { publishToLive, restoreSiteSnapshot, revealWpPassword, takeManualSnapshot } from "@/app/admin/site-actions";
 import { staffTransition } from "@/app/admin/actions";
 import { Badge, Button, Card } from "@/components/ui";
 import { cn, timeAgo } from "@/lib/utils";
@@ -14,10 +14,12 @@ interface Props {
   status: ProjectStatus;
   admin: boolean;
   failure: string | null;
+  placeholders: number;
+  live: { url: string; currentStep: string | null; lastBuiltAt: string | null; sameAsStaging: boolean } | null;
   site: { slug: string; status: string; wpAdminUser: string; repo: string } | null;
   env: { url: string; currentStep: string | null; steps: string[]; themeCommit: string | null; wpVersion: string | null; phpVersion: string | null; lastBuiltAt: string | null } | null;
   deployments: { id: string; status: string; trigger: string; error: string | null; toCommit: string | null; createdAt: string }[];
-  snapshots: { id: string; reason: string; note: string | null; themeCommit: string | null; sizeBytes: number | null; createdAt: string }[];
+  snapshots: { id: string; env: string; reason: string; note: string | null; themeCommit: string | null; sizeBytes: number | null; createdAt: string }[];
 }
 
 const STEPS: [string, string][] = [
@@ -36,19 +38,23 @@ const REASON: Record<string, string> = {
   pre_restore: "Before restore",
   pre_agent: "Before AI edit",
   launch: "Launch",
+  pre_publish: "Before publish",
+  published: "Published",
   nightly: "Nightly",
   manual: "Manual",
 };
 
 const fmtSize = (b: number | null) => (b ? (b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.round(b / 1e3)} KB`) : "");
 
-export function SiteControls({ projectId, status, admin, failure, site, env, deployments, snapshots }: Props) {
+export function SiteControls({ projectId, status, admin, failure, placeholders, live, site, env, deployments, snapshots }: Props) {
   const router = useRouter();
   const [busy, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [password, setPassword] = useState<string | null>(null);
   const [confirmRestore, setConfirmRestore] = useState<string | null>(null);
-  const working = status === "provisioning" || status === "building" || Boolean(env?.currentStep);
+  const [confirmLaunch, setConfirmLaunch] = useState(false);
+  const [confirmPublish, setConfirmPublish] = useState(false);
+  const working = status === "provisioning" || status === "building" || status === "launching" || Boolean(env?.currentStep) || Boolean(live?.currentStep);
 
   useEffect(() => {
     if (!working) return;
@@ -78,7 +84,7 @@ export function SiteControls({ projectId, status, admin, failure, site, env, dep
 
       {working && (
         <div className="flex items-center gap-2 rounded-lg bg-primary-soft px-3 py-2 text-sm text-primary">
-          <Loader2 size={14} className="animate-spin" /> {env?.currentStep ?? (status === "provisioning" ? "Provisioning…" : "Building…")}
+          <Loader2 size={14} className="animate-spin" /> {live?.currentStep ?? env?.currentStep ?? (status === "provisioning" ? "Provisioning…" : status === "launching" ? "Launching…" : "Building…")}
         </div>
       )}
 
@@ -114,7 +120,7 @@ export function SiteControls({ projectId, status, admin, failure, site, env, dep
           ✨ Edit site with AI agent
         </a>
       )}
-      {["qa", "qa_failed", "ready_for_launch", "live"].includes(status) && (
+      {["qa", "qa_failed", "ready_for_launch", "launching", "live"].includes(status) && (
         <a href={`/admin/projects/${projectId}/qa`} className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline">
           {status === "qa" ? "QA running — view report" : status === "qa_failed" ? "QA failed — view report" : "View QA report"} →
         </a>
@@ -124,6 +130,70 @@ export function SiteControls({ projectId, status, admin, failure, site, env, dep
         <Button size="sm" variant="secondary" disabled={busy || working} onClick={() => run(() => staffTransition({ projectId, to: "building" }))}>
           <RefreshCw size={14} /> Rebuild site
         </Button>
+      )}
+
+      {/* Launch: staging → live */}
+      {admin && status === "ready_for_launch" && (
+        <div className="space-y-2 rounded-lg border border-success/30 bg-success/5 p-3">
+          {confirmLaunch ? (
+            <>
+              <p className="text-sm font-medium">Launch this site?</p>
+              <p className="text-xs text-muted">
+                A live copy is created at <span className="font-mono">{site?.slug}.acfb.localhost</span> and opened to search engines. Staging stays as it is.
+              </p>
+              {placeholders > 0 && (
+                <p className="text-xs font-medium text-warning">Heads-up: {placeholders} “NEEDS CONTENT” placeholder(s) are still on the site and will be visible to visitors.</p>
+              )}
+              <div className="flex gap-2">
+                <Button size="sm" disabled={busy} onClick={() => run(() => staffTransition({ projectId, to: "launching" }), () => setConfirmLaunch(false))}>
+                  <Rocket size={14} /> Launch now
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setConfirmLaunch(false)}>
+                  Not yet
+                </Button>
+              </div>
+            </>
+          ) : (
+            <Button className="w-full" onClick={() => setConfirmLaunch(true)}>
+              <Rocket size={16} /> Launch site
+            </Button>
+          )}
+          {failure && <p className="break-words text-xs text-danger">Last launch failed: {failure}</p>}
+        </div>
+      )}
+
+      {live && (
+        <div className="space-y-2 rounded-lg border border-border p-3 text-sm">
+          <div className="flex items-center justify-between">
+            <div>
+              <div className="text-xs text-muted">Live</div>
+              <a href={live.url} target="_blank" rel="noreferrer" className="flex items-center gap-1 break-all font-medium text-primary hover:underline">
+                {live.url.replace(/^https?:\/\//, "")} <ExternalLink size={12} />
+              </a>
+            </div>
+            {status === "live" && <Badge tone="success">Live</Badge>}
+          </div>
+          {admin &&
+            status === "live" &&
+            (confirmPublish ? (
+              <div className="space-y-2">
+                <p className="text-xs text-muted">Copy staging to live? Live is snapshotted first and restored automatically if anything fails.</p>
+                <div className="flex gap-2">
+                  <Button size="sm" disabled={busy || working} onClick={() => run(() => publishToLive(projectId), () => setConfirmPublish(false))}>
+                    <Send size={14} /> Publish
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setConfirmPublish(false)}>
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <Button size="sm" variant={live.sameAsStaging ? "secondary" : "primary"} disabled={working} onClick={() => setConfirmPublish(true)}>
+                <Send size={14} /> {live.sameAsStaging ? "Publish staging → live" : "Publish staging changes → live"}
+              </Button>
+            ))}
+          {status === "live" && !live.sameAsStaging && <p className="text-xs text-warning">Staging has changes that are not live yet.</p>}
+        </div>
       )}
 
       {site && env && (
@@ -186,7 +256,12 @@ export function SiteControls({ projectId, status, admin, failure, site, env, dep
             {snapshots.map((s) => (
               <li key={s.id} className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 hover:bg-background">
                 <div className="min-w-0">
-                  <div className="font-medium">{REASON[s.reason] ?? s.reason}</div>
+                  <div className="font-medium">
+                    {REASON[s.reason] ?? s.reason}
+                    {snapshots.some((x) => x.env === "live") && (
+                      <span className={cn("ml-1 rounded px-1 text-[10px] uppercase", s.env === "live" ? "bg-success/15 text-success" : "bg-background text-muted")}>{s.env}</span>
+                    )}
+                  </div>
                   <div className="truncate text-muted">
                     {timeAgo(s.createdAt)} {fmtSize(s.sizeBytes) && `· ${fmtSize(s.sizeBytes)}`} {s.note && `· ${s.note}`}
                   </div>

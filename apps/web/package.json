@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "seed": "tsx --env-file=../../.env scripts/seed.ts"
+    "seed": "tsx --env-file=../../.env scripts/seed.ts",
+    "demo:seed": "tsx --env-file=../../.env scripts/demo-seed.ts"
   },
   "dependencies": {
     "@acfb/ai": "workspace:^",

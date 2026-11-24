@@ -24,7 +24,7 @@ import {
 import { Session, SYSTEM, type AiUsageTotals } from "./gemini";
 import type { DesignInput } from "./input";
 
-export const AGENT_OPS = ["edit_section", "add_section", "remove_section", "update_tokens", "update_header", "update_footer"] as const;
+export const AGENT_OPS = ["edit_section", "add_section", "remove_section", "update_tokens", "update_header", "update_footer", "fill_stock_photos"] as const;
 export type AgentOpName = (typeof AGENT_OPS)[number];
 
 export interface AgentOp {
@@ -94,6 +94,7 @@ Plan it as a short list of operations (max 8):
 - remove_section: remove one section (needs page + sectionId). Only if the request clearly asks.
 - update_tokens: site-wide colors / fonts / corner radius / spacing / button style.
 - update_header / update_footer: the global header or footer.
+- fill_stock_photos: replace image placeholders ("Photo: …" boxes) with real stock photos, site-wide. Use when asked for photos/images/pictures.
 Each operation's "instruction" says exactly what to do. Prefer the smallest change that satisfies the request.
 If the request needs something you cannot do (new pages, deleting pages, plugins, code, users, anything outside the site's design and content), set "refusal" to a short explanation and return no operations.
 Never invent facts (prices, credentials, reviews); use "[[NEEDS CONTENT: …]]" for facts that aren't in the site.
@@ -120,15 +121,40 @@ export async function executeAgentPlan(
   ops: AgentOp[],
   input: DesignInput,
   log?: (tool: string, inputValue: unknown, output: unknown, ok: boolean, ms: number) => Promise<void>,
+  /** Fills image placeholders in place (needs network + storage, so the worker provides it). */
+  fillPhotos?: (spec: DesignSpec) => Promise<string>,
 ): Promise<{ spec: DesignSpec; ops: AgentOp[]; issues: SpecIssue[]; usage: AiUsageTotals }> {
   const ai = new Session();
-  const next: DesignSpec = JSON.parse(JSON.stringify(spec));
+  let next: DesignSpec = JSON.parse(JSON.stringify(spec));
   const photos = JSON.stringify(input.photos.map((p) => ({ assetId: p.assetId, tag: p.tag })));
   const done: AgentOp[] = [];
+  /**
+   * Gemini sometimes garbles a bare "/" link it wasn't asked to touch ("界", "SLASH").
+   * Where an edited link is no longer a valid link but the old one was, keep the old one.
+   */
+  const validLink = (u: unknown) => typeof u === "string" && /^(\/[a-z0-9-]*\/?(#.*)?$|https?:\/\/[^/\s]+|tel:\+?[\d\s().-]{7,}$|mailto:[^\s@]+@[^\s@]+$|#)/.test(u);
+  const keepGoodLinks = (oldV: unknown, newV: unknown): unknown => {
+    if (Array.isArray(oldV) && Array.isArray(newV)) return newV.map((x, i) => keepGoodLinks(oldV[i], x));
+    if (oldV && newV && typeof oldV === "object" && typeof newV === "object" && !Array.isArray(newV)) {
+      const out: Record<string, unknown> = { ...(newV as Record<string, unknown>) };
+      for (const [k, v] of Object.entries(out)) {
+        const o = (oldV as Record<string, unknown>)[k];
+        if (/^(url|link|bookingUrl)$/.test(k) && !validLink(v) && validLink(o)) out[k] = o;
+        else out[k] = keepGoodLinks(o, v);
+      }
+      return out;
+    }
+    return newV;
+  };
+  // Link problems already in the site aren't the agent's fault; only new ones are rejected.
+  const linkIssues = (s: DesignSpec) =>
+    new Set((validateSpec(JSON.parse(JSON.stringify(s))).issues ?? []).filter((i) => /does not point to a page/.test(i.message)).map((i) => i.message));
 
   for (const op of ops) {
     const t = Date.now();
     const r: AgentOp = { ...op };
+    const before = JSON.stringify(next);
+    const baseline = linkIssues(next);
     try {
       const page = op.page ? next.pages.find((p) => p.slug === op.page) : undefined;
       if (op.op === "edit_section") {
@@ -140,7 +166,7 @@ export async function executeAgentPlan(
           SYSTEM,
           `Edit this "${s.type}" section on the "${page.title}" page. Do exactly this, keep everything else the same:\n${op.instruction}\n\nCurrent: ${JSON.stringify({ variant: s.variant, background: s.background, fields: s.fields })}\nClient photos: ${photos}`,
         );
-        page.sections[idx] = { ...s, variant: out.variant, background: out.background, fields: out.fields } as PageSectionT;
+        page.sections[idx] = { ...s, variant: out.variant, background: out.background, fields: keepGoodLinks(s.fields, out.fields) } as PageSectionT;
       } else if (op.op === "add_section") {
         const type = op.sectionType as PageSectionT["type"] | undefined;
         if (!page || !type || !(PAGE_SECTION_TYPES as string[]).includes(type)) throw new Error("Page or section type missing");
@@ -161,6 +187,9 @@ export async function executeAgentPlan(
         if (page.sections.length === before) throw new Error("Section not found");
       } else if (op.op === "update_tokens") {
         next.tokens = await ai.object(Tokens, SYSTEM, `Update the site design tokens: ${op.instruction}\nChange only what is asked. Current: ${JSON.stringify(next.tokens)}`);
+      } else if (op.op === "fill_stock_photos") {
+        if (!fillPhotos) throw new Error("Stock photos are not available here");
+        r.note = await fillPhotos(next);
       } else if (op.op === "update_header" || op.op === "update_footer") {
         const key = op.op === "update_header" ? "header" : "footer";
         const g = next.global[key];
@@ -169,7 +198,13 @@ export async function executeAgentPlan(
           SYSTEM,
           `Edit the site ${key}: ${op.instruction}\nKeep everything else. Current: ${JSON.stringify({ variant: g.variant, background: g.background, fields: g.fields })}\nSite pages: ${next.pages.map((p) => (p.slug === "home" ? "/" : `/${p.slug}`)).join(", ")}`,
         );
-        (next.global as Record<string, unknown>)[key] = { ...g, variant: out.variant, background: out.background, fields: out.fields };
+        (next.global as Record<string, unknown>)[key] = { ...g, variant: out.variant, background: out.background, fields: keepGoodLinks(g.fields, out.fields) };
+      }
+      // Guardrail: undo an operation that introduces a broken link (the model once turned "/" into "界").
+      const added = [...linkIssues(next)].filter((m) => !baseline.has(m));
+      if (added.length) {
+        next = JSON.parse(before);
+        throw new Error(`Rejected: it would add a broken link (${added[0]!.replace(/^Link /, "")})`);
       }
       r.result = "done";
       await log?.(op.op, op, { ok: true, note: r.note ?? null }, true, Date.now() - t);

@@ -387,7 +387,7 @@ export const siteStatusEnum = pgEnum("site_status", ["provisioning", "ready", "l
 export const envNameEnum = pgEnum("env_name", ["staging", "live"]);
 export const deploymentTriggerEnum = pgEnum("deployment_trigger", ["build", "agent", "restore", "manual", "promote"]);
 export const runStatusEnum = pgEnum("run_status", ["running", "success", "failed"]);
-export const snapshotReasonEnum = pgEnum("snapshot_reason", ["provisioned", "built", "pre_agent", "pre_restore", "pre_build", "launch", "nightly", "manual"]);
+export const snapshotReasonEnum = pgEnum("snapshot_reason", ["provisioned", "built", "pre_agent", "pre_restore", "pre_build", "launch", "pre_publish", "published", "nightly", "manual"]);
 
 export const sites = pgTable("sites", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -520,7 +520,7 @@ export const qaRuns = pgTable(
 export const agentStatusEnum = pgEnum("agent_status", ["planning", "working", "awaiting_approval", "applied", "discarded", "failed"]);
 
 export interface AgentOperation {
-  op: "edit_section" | "add_section" | "remove_section" | "update_tokens" | "update_header" | "update_footer";
+  op: "edit_section" | "add_section" | "remove_section" | "update_tokens" | "update_header" | "update_footer" | "fill_stock_photos";
   page?: string;
   sectionId?: string;
   sectionType?: string;

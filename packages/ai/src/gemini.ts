@@ -37,9 +37,10 @@ export class Session {
   readonly usage: AiUsageTotals;
   private model: LanguageModel;
   private started = Date.now();
-  constructor() {
+  /** fast = AI_MODEL_FAST (Flash) for quick checks and small fixes; default = AI_MODEL_DESIGN (Pro). */
+  constructor(opts: { fast?: boolean } = {}) {
     const apiKey = process.env.GEMINI_API_KEY;
-    const modelId = process.env.AI_MODEL_DESIGN;
+    const modelId = (opts.fast && process.env.AI_MODEL_FAST) || process.env.AI_MODEL_DESIGN;
     if (!apiKey || !modelId) throw new Error("Gemini is not configured (GEMINI_API_KEY / AI_MODEL_DESIGN in .env)");
     this.model = createGoogle({ apiKey })(modelId);
     this.usage = { provider: "google", model: modelId, inputTokens: 0, outputTokens: 0, calls: 0, durationMs: 0 };
@@ -313,8 +314,8 @@ export interface RevisionNote {
  * schemas that cover a whole page). Notes without a section are first routed
  * to the sections they concern. Sections nobody mentioned stay unchanged.
  */
-export async function reviseDesignWithAI(spec: DesignSpec, notes: RevisionNote[], input: DesignInput): Promise<GenerateResult & { summary: string[] }> {
-  const ai = new Session();
+export async function reviseDesignWithAI(spec: DesignSpec, notes: RevisionNote[], input: DesignInput, opts: { fast?: boolean } = {}): Promise<GenerateResult & { summary: string[] }> {
+  const ai = new Session({ fast: opts.fast });
   const next: DesignSpec = JSON.parse(JSON.stringify(spec));
   const summary: string[] = [];
   const issues: SpecIssue[] = [];
@@ -345,7 +346,9 @@ Sections: ${page.sections.map((s) => `${s.id} (${s.type}: ${JSON.stringify(s.fie
       if (route.changesColorsOrFonts) tokenNotes = [...tokenNotes, ...loose];
     }
 
-    for (const [id, sectionNotes] of perSection) {
+    // Sections are independent: revise up to 4 at a time (self-review was the slowest step).
+    const jobs = [...perSection];
+    const reviseOne = async ([id, sectionNotes]: [string, string[]]) => {
       const idx = page.sections.findIndex((s) => s.id === id);
       const s = page.sections[idx]!;
       try {
@@ -368,7 +371,8 @@ Allowed variants: ${SECTION_VARIANTS[s.type].join(", ")}. Client photos you may 
       } catch (e) {
         issues.push({ level: "warning", path: `pages.${page.slug}.${id}`, message: `Could not apply feedback to this section: ${(e as Error).message.slice(0, 160)}` });
       }
-    }
+    };
+    for (let i = 0; i < jobs.length; i += 4) await Promise.all(jobs.slice(i, i + 4).map(reviseOne));
   }
 
   if (tokenNotes.length) {
@@ -412,7 +416,8 @@ export async function selfReviewWithAI(
   shots: { pageSlug: string; desktop: Uint8Array; mobile: Uint8Array }[],
   spec: DesignSpec,
 ): Promise<{ notes: RevisionNote[]; all: z.infer<typeof ReviewSchema>["issues"]; usage: AiUsageTotals }> {
-  const ai = new Session();
+  // Flash is much faster at looking at screenshots; the main design stays on Pro.
+  const ai = new Session({ fast: true });
   const out = await ai.object(
     ReviewSchema,
     "You are a meticulous web design QA reviewer. You review rendered screenshots of a small-business website.",

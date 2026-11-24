@@ -78,7 +78,7 @@ function walk(v: unknown, path: string, fn: (s: string, p: string) => void) {
 }
 
 function isUrlOk(url: string, slugs: Set<string>) {
-  if (/^(https?:|tel:|mailto:)/.test(url)) return true;
+  if (/^https?:\/\/[^/\s]+/.test(url) || /^tel:\+?[\d\s().-]{7,}$/.test(url) || /^mailto:[^\s@]+@[^\s@]+$/.test(url)) return true;
   if (url === "/" || url === "#") return true;
   const m = url.match(/^\/([a-z0-9-]+)\/?(#.*)?$/);
   return Boolean(m && slugs.has(m[1]!));

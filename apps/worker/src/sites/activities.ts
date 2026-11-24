@@ -153,7 +153,7 @@ export async function provisionEnvironment({ envId }: { envId: string }) {
         "run", "-d", "--name", env.containerName, "--network", "acfb-sites", "--restart", "unless-stopped",
         "-v", `${env.volumeName}:/var/www/html`,
         "-e", "WORDPRESS_DB_HOST=mariadb", "-e", `WORDPRESS_DB_NAME=${env.dbName}`, "-e", `WORDPRESS_DB_USER=${env.dbUser}`, "-e", `WORDPRESS_DB_PASSWORD=${dbPw}`,
-        "-e", "WORDPRESS_CONFIG_EXTRA=define('DISABLE_WP_CRON', true); define('WP_ENVIRONMENT_TYPE', 'staging'); define('AUTOMATIC_UPDATER_DISABLED', true);",
+        "-e", `WORDPRESS_CONFIG_EXTRA=define('DISABLE_WP_CRON', true); define('WP_ENVIRONMENT_TYPE', '${env.name === "live" ? "production" : "staging"}'); define('AUTOMATIC_UPDATER_DISABLED', true);`,
         "-e", "ACFB_SMTP_HOST=mailpit", "-e", "ACFB_SMTP_PORT=1025",
         "-l", "traefik.enable=true",
         "-l", `traefik.http.routers.${r}.rule=Host(\`${env.host}\`)`,
@@ -500,4 +500,96 @@ export async function latestDesignForBuild({ projectId }: { projectId: string })
 export async function clearStep({ projectId }: { projectId: string }) {
   const s = await db.query.sites.findFirst({ where: eq(sites.projectId, projectId) });
   if (s) await db.update(siteEnvironments).set({ currentStep: null }).where(eq(siteEnvironments.siteId, s.id));
+}
+
+/* ---------------- Launch: live environment + staging → live promotion (Phase 5) ---------------- */
+
+/** Creates the live environment record (once). Host: {slug}.acfb.localhost */
+export async function ensureLiveEnv({ projectId }: { projectId: string }): Promise<{ envId: string }> {
+  const site = await db.query.sites.findFirst({ where: eq(sites.projectId, projectId) });
+  if (!site) throw new Error("No site");
+  let env = await db.query.siteEnvironments.findFirst({ where: and(eq(siteEnvironments.siteId, site.id), eq(siteEnvironments.name, "live")) });
+  if (!env) {
+    const host = `${site.slug}.${BASE_DOMAIN}`;
+    const short = site.slug.replace(/-/g, "_").slice(0, 40);
+    [env] = await db
+      .insert(siteEnvironments)
+      .values({
+        siteId: site.id,
+        name: "live",
+        host,
+        url: `http://${host}:${SITES_PORT}`,
+        containerName: `acfb-site-${site.slug}-live`,
+        volumeName: `acfb_site_${short}_live`,
+        dbName: `wp_${short}_live`.slice(0, 64),
+        dbUser: `u_${short}_live`.slice(0, 32),
+        dbPasswordEnc: encryptSecret(generatePassword()),
+      })
+      .returning();
+  }
+  return { envId: env!.id };
+}
+
+async function stagingAndLive(projectId: string) {
+  const site = await db.query.sites.findFirst({ where: eq(sites.projectId, projectId) });
+  if (!site) throw new Error("No site");
+  const all = await db.query.siteEnvironments.findMany({ where: eq(siteEnvironments.siteId, site.id) });
+  const staging = all.find((e) => e.name === "staging");
+  const live = all.find((e) => e.name === "live");
+  if (!staging || !live) throw new Error("Staging or live environment missing");
+  return { site, staging, live };
+}
+
+/**
+ * Copies staging → live: database (URLs rewritten), wp-content (theme, plugins,
+ * uploads), ACF license; then opens live to search engines. Live must be provisioned.
+ */
+export async function promoteToLive({ projectId }: { projectId: string }): Promise<{ designId: string | null }> {
+  const { staging, live } = await stagingAndLive(projectId);
+  const tmp = path.join(os.tmpdir(), `acfb-promote-${randomUUID()}`);
+  mkdirSync(tmp, { recursive: true });
+  try {
+    await setStep(live.id, "Copying database from staging");
+    const { stdout: dump } = await docker(["exec", "-e", `MYSQL_PWD=${ROOT_PW()}`, MARIADB, "mariadb-dump", "-uroot", "--single-transaction", "--routines", staging.dbName], { secrets: [ROOT_PW()] });
+    const q = live.dbName.replace(/[^a-zA-Z0-9_]/g, "");
+    await mariadb(`DROP DATABASE IF EXISTS \`${q}\`; CREATE DATABASE \`${q}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;`);
+    await docker(["exec", "-i", "-e", `MYSQL_PWD=${ROOT_PW()}`, MARIADB, "mariadb", "-uroot", q], { input: dump, secrets: [ROOT_PW()] });
+
+    await setStep(live.id, "Copying theme, plugins and media");
+    await docker(["cp", `${staging.containerName}:/var/www/html/wp-content`, path.join(tmp, "wp-content")]);
+    await docker(["exec", "-u", "root", live.containerName, "rm", "-rf", "/var/www/html/wp-content"]);
+    await docker(["cp", path.join(tmp, "wp-content"), `${live.containerName}:/var/www/html/wp-content`]);
+    await chownWpContent(live.containerName);
+
+    await setStep(live.id, "Switching URLs to the live domain");
+    await wp(live.containerName, ["search-replace", staging.url, live.url, "--all-tables", "--skip-columns=guid", "--quiet"]);
+    await wp(live.containerName, ["search-replace", staging.host, live.host, "--all-tables", "--skip-columns=guid", "--quiet"]);
+    if (process.env.ACF_PRO_KEY) {
+      await wp(live.containerName, ["config", "set", "ACF_PRO_LICENSE", process.env.ACF_PRO_KEY, "--type=constant"], { secrets: [process.env.ACF_PRO_KEY] });
+    }
+    await wp(live.containerName, ["option", "update", "blog_public", "1"]);
+    await wp(live.containerName, ["rewrite", "flush", "--hard"]);
+    await wp(live.containerName, ["cache", "flush"]).catch(() => undefined);
+
+    await db
+      .update(siteEnvironments)
+      .set({ designId: staging.designId, themeCommit: staging.themeCommit, media: staging.media, lastBuiltAt: new Date(), steps: [...new Set([...live.steps, "plugins", "theme", "content", "promoted"])] })
+      .where(eq(siteEnvironments.id, live.id));
+    await setStep(live.id, null);
+    return { designId: staging.designId };
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+export async function setProjectLiveSite({ projectId, status }: { projectId: string; status: Site["status"] }) {
+  await db.update(sites).set({ status }).where(eq(sites.projectId, projectId));
+}
+
+/** Env ids for the launch / publish workflows. */
+export async function siteEnvIds({ projectId }: { projectId: string }): Promise<{ stagingId: string; liveId: string | null }> {
+  const site = await db.query.sites.findFirst({ where: eq(sites.projectId, projectId) });
+  if (!site) throw new Error("No site");
+  const all = await db.query.siteEnvironments.findMany({ where: eq(siteEnvironments.siteId, site.id) });
+  return { stagingId: all.find((e) => e.name === "staging")!.id, liveId: all.find((e) => e.name === "live")?.id ?? null };
 }

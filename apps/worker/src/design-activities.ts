@@ -184,7 +184,7 @@ export async function selfReviewDesign({ designId, loop }: { designId: string; l
     await db.update(designs).set({ selfReview: { ...prevReview, loops: loop, remaining: review.all.map((i) => `${i.pageSlug}: ${i.problem}`) } }).where(eq(designs.id, designId));
     return { changed: false };
   }
-  const fixed = await reviseDesignWithAI(d.spec, review.notes, brief);
+  const fixed = await reviseDesignWithAI(d.spec, review.notes, brief, { fast: true });
   const usage = d.aiUsage
     ? { ...d.aiUsage, calls: d.aiUsage.calls + review.usage.calls + fixed.usage.calls, inputTokens: (d.aiUsage.inputTokens ?? 0) + review.usage.inputTokens + fixed.usage.inputTokens, outputTokens: (d.aiUsage.outputTokens ?? 0) + review.usage.outputTokens + fixed.usage.outputTokens }
     : toUsage(review.usage);
@@ -197,4 +197,19 @@ export async function selfReviewDesign({ designId, loop }: { designId: string; l
     })
     .where(eq(designs.id, designId));
   return { changed: true };
+}
+
+/** Fills image placeholders with stock photos (in place, before screenshots / review). */
+export async function fillDesignPhotos({ designId }: { designId: string }): Promise<{ filled: number; failed: number; provider: string | null }> {
+  const { fillStockPhotos } = await import("./photos");
+  const d = await db.query.designs.findFirst({ where: eq(designs.id, designId) });
+  if (!d?.spec) return { filled: 0, failed: 0, provider: null };
+  const spec = JSON.parse(JSON.stringify(d.spec));
+  const r = await fillStockPhotos(spec, d.projectId);
+  if (r.filled > 0 || r.failed > 0) {
+    const why = r.filled === 0 && r.errors[0] ? ` (${r.errors[0]})` : "";
+    const note = { level: "warning" as const, path: "images", message: `Stock photos: ${r.filled} added${r.provider ? ` from ${r.provider}` : ""}${r.failed ? `, ${r.failed} placeholder(s) left${why}` : ""}.` };
+    await db.update(designs).set({ spec, issues: [...d.issues, note] }).where(eq(designs.id, designId));
+  }
+  return r;
 }

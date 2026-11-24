@@ -1,26 +1,43 @@
-import { and, auditLogs, db, deployments, desc, eq, siteEnvironments, sites, snapshots, sql } from "@acfb/db";
+import { and, auditLogs, db, deployments, desc, eq, inArray, qaRuns, siteEnvironments, sites, snapshots, sql } from "@acfb/db";
 import { isAdmin, type ProjectStatus, type Role } from "@acfb/shared";
 import { SiteControls } from "./site-controls";
 
-const SITE_STATES: ProjectStatus[] = ["provisioning", "building", "build_failed", "qa", "qa_failed", "ready_for_launch", "live"];
+const SITE_STATES: ProjectStatus[] = ["provisioning", "building", "build_failed", "qa", "qa_failed", "ready_for_launch", "launching", "live"];
 
-/** WordPress site status, credentials, deployments and snapshots (admin project page). */
+/** WordPress site status (staging + live), credentials, deployments and snapshots (admin project page). */
 export async function SiteCard({ project, role }: { project: { id: string; status: ProjectStatus }; role: Role }) {
   const site = await db.query.sites.findFirst({ where: eq(sites.projectId, project.id) });
   if (!site && !SITE_STATES.includes(project.status)) return null;
-  const env = site ? await db.query.siteEnvironments.findFirst({ where: and(eq(siteEnvironments.siteId, site.id), eq(siteEnvironments.name, "staging")) }) : undefined;
+  const envs = site ? await db.query.siteEnvironments.findMany({ where: eq(siteEnvironments.siteId, site.id) }) : [];
+  const env = envs.find((e) => e.name === "staging");
+  const live = envs.find((e) => e.name === "live");
   const deps = env ? await db.select().from(deployments).where(eq(deployments.environmentId, env.id)).orderBy(desc(deployments.createdAt)).limit(5) : [];
-  const snaps = env ? await db.select().from(snapshots).where(eq(snapshots.environmentId, env.id)).orderBy(desc(snapshots.createdAt)).limit(15) : [];
-  const lastFail = project.status === "build_failed"
-    ? await db.query.auditLogs.findFirst({ where: and(eq(auditLogs.entityId, project.id), eq(auditLogs.action, "project.status_changed"), sql`${auditLogs.after}->>'status' = 'build_failed'`), orderBy: desc(auditLogs.createdAt) })
-    : undefined;
+  const snaps = envs.length
+    ? await db.select().from(snapshots).where(inArray(snapshots.environmentId, envs.map((e) => e.id))).orderBy(desc(snapshots.createdAt)).limit(20)
+    : [];
+  const lastFail =
+    project.status === "build_failed" || project.status === "ready_for_launch"
+      ? await db.query.auditLogs.findFirst({
+          where: and(eq(auditLogs.entityId, project.id), eq(auditLogs.action, "project.status_changed")),
+          orderBy: desc(auditLogs.createdAt),
+        })
+      : undefined;
+  const failure =
+    lastFail && ((lastFail.after as { status?: string })?.status === "build_failed" || (lastFail.before as { status?: string })?.status === "launching")
+      ? ((lastFail.meta as { error?: string } | null)?.error ?? null)
+      : null;
+  // Missing-content placeholders from the latest QA run (warn before launch).
+  const qa = await db.query.qaRuns.findFirst({ where: eq(qaRuns.projectId, project.id), orderBy: desc(qaRuns.createdAt) });
+  const placeholders = qa?.checks.filter((c) => c.category === "content").reduce((n, c) => n + (c.value ?? 0), 0) ?? 0;
+  void sql;
 
   return (
     <SiteControls
       projectId={project.id}
       status={project.status}
       admin={isAdmin(role)}
-      failure={(lastFail?.meta as { error?: string } | null)?.error ?? null}
+      failure={failure}
+      placeholders={placeholders}
       site={site ? { slug: site.slug, status: site.status, wpAdminUser: site.wpAdminUser, repo: site.gitRepoPath } : null}
       env={
         env
@@ -35,8 +52,17 @@ export async function SiteCard({ project, role }: { project: { id: string; statu
             }
           : null
       }
+      live={live ? { url: live.url, currentStep: live.currentStep, lastBuiltAt: live.lastBuiltAt?.toISOString() ?? null, sameAsStaging: live.designId === env?.designId } : null}
       deployments={deps.map((d) => ({ id: d.id, status: d.status, trigger: d.trigger, error: d.error, toCommit: d.toCommit, createdAt: d.createdAt.toISOString() }))}
-      snapshots={snaps.map((s) => ({ id: s.id, reason: s.reason, note: s.note, themeCommit: s.themeCommit, sizeBytes: s.sizeBytes, createdAt: s.createdAt.toISOString() }))}
+      snapshots={snaps.map((s) => ({
+        id: s.id,
+        env: envs.find((e) => e.id === s.environmentId)?.name ?? "staging",
+        reason: s.reason,
+        note: s.note,
+        themeCommit: s.themeCommit,
+        sizeBytes: s.sizeBytes,
+        createdAt: s.createdAt.toISOString(),
+      }))}
     />
   );
 }
