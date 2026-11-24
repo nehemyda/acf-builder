@@ -1,0 +1,41 @@
+# ACF Builder — local platform services (Phase 1).
+# MariaDB, Traefik and WordPress containers are added in Phase 3.
+# Temporal runs from the CLI dev server (`pnpm temporal`), not in Docker.
+name: acfb
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: acfb
+      POSTGRES_PASSWORD: acfb
+      POSTGRES_DB: acfb
+    ports: ["5433:5432"]
+    volumes: ["../data/postgres:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U acfb"]
+      interval: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6380:6379"]
+    volumes: ["../data/redis:/data"]
+    restart: unless-stopped
+
+  # S3-compatible object storage (MinIO stopped publishing Docker images).
+  # The app creates the bucket on first use. Credentials: infra/seaweedfs/s3.json
+  s3:
+    image: chrislusf/seaweedfs:latest
+    command: server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json -master.volumeSizeLimitMB=1024
+    ports: ["9000:8333"]
+    volumes:
+      - ../data/seaweedfs:/data
+      - ./seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
+    restart: unless-stopped
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports: ["1025:1025", "8025:8025"]
+    restart: unless-stopped

@@ -1,0 +1,9 @@
+{
+  "identities": [
+    {
+      "name": "acfb",
+      "credentials": [{ "accessKey": "acfb", "secretKey": "acfb-local-secret" }],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}

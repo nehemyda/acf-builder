@@ -1,0 +1,156 @@
+import type { IndustryProfile } from "./types";
+import { BLOCK_FAQS, BLOCK_FAQ_SUGGEST, BLOCK_SERVICES, BLOCK_TEAM, BLOCK_TESTIMONIALS } from "./base";
+
+const opt = (...labels: string[]) => labels.map((l) => ({ value: l.toLowerCase().replace(/[^a-z0-9]+/g, "_"), label: l }));
+
+const COMMON_EXTRA_PAGES = [
+  { slug: "faq", label: "FAQ", recommended: false },
+  { slug: "careers", label: "Careers", recommended: false },
+  { slug: "privacy", label: "Privacy Policy", recommended: false },
+  { slug: "terms", label: "Terms", recommended: false },
+];
+
+export const DENTAL: IndustryProfile = {
+  key: "dental",
+  label: "Dental Clinic",
+  version: 1,
+  pages: [
+    { slug: "home", label: "Home", recommended: true },
+    { slug: "about", label: "About", recommended: true },
+    { slug: "services", label: "Services", recommended: true },
+    { slug: "team", label: "Our Team", recommended: true },
+    { slug: "contact", label: "Contact", recommended: true },
+    ...COMMON_EXTRA_PAGES,
+  ],
+  pageContent: [BLOCK_SERVICES("Treatments & services"), BLOCK_TEAM("Dentists & staff"), BLOCK_TESTIMONIALS, BLOCK_FAQS, BLOCK_FAQ_SUGGEST],
+  questions: [
+    {
+      id: "dental.services",
+      label: "Services offered",
+      type: "multiselect",
+      required: true,
+      options: opt("General", "Cleaning", "Whitening", "Implants", "Invisalign", "Crowns", "Root Canal", "Pediatric", "Emergency", "Cosmetic"),
+    },
+    { id: "dental.insurance", label: "Insurance accepted", type: "list", max: 30 },
+    { id: "dental.newPatients", label: "Accepting new patients?", type: "yesno" },
+    { id: "dental.emergency", label: "Emergency appointments?", type: "yesno" },
+    { id: "dental.emergencyPhone", label: "Emergency phone", type: "phone", showIf: { field: "dental.emergency", equals: true } },
+    { id: "dental.offer", label: "New-patient special offer", type: "text" },
+    { id: "dental.forms", label: "Patient forms (PDF)", type: "uploads", accept: "application/pdf", max: 10 },
+  ],
+};
+
+export const RESTAURANT: IndustryProfile = {
+  key: "restaurant",
+  label: "Restaurant",
+  version: 1,
+  pages: [
+    { slug: "home", label: "Home", recommended: true },
+    { slug: "menu", label: "Menu", recommended: true },
+    { slug: "about", label: "About", recommended: true },
+    { slug: "gallery", label: "Gallery", recommended: true },
+    { slug: "contact", label: "Contact & Location", recommended: true },
+    { slug: "events", label: "Private Events", recommended: false },
+    ...COMMON_EXTRA_PAGES,
+  ],
+  pageContent: [BLOCK_TEAM("Chefs & team"), BLOCK_TESTIMONIALS, BLOCK_FAQS, BLOCK_FAQ_SUGGEST],
+  questions: [
+    { id: "restaurant.cuisine", label: "Cuisine type", type: "text", required: true, placeholder: "e.g. Modern Italian" },
+    { id: "restaurant.menuFile", label: "Menu file (PDF or image)", type: "upload", accept: "application/pdf,image/*", help: "Upload a file, add items below, or both." },
+    {
+      id: "restaurant.menuItems",
+      label: "Menu items",
+      type: "repeater",
+      max: 80,
+      itemFields: [
+        { id: "category", label: "Category", type: "text", required: true },
+        { id: "name", label: "Dish", type: "text", required: true },
+        { id: "description", label: "Description", type: "text", aiWrite: true },
+        { id: "price", label: "Price", type: "text" },
+        { id: "tags", label: "Tags (vegan, GF, spicy…)", type: "text" },
+      ],
+    },
+    { id: "restaurant.priceRange", label: "Price range", type: "select", options: opt("$", "$$", "$$$", "$$$$") },
+    { id: "restaurant.reservationsUrl", label: "Reservations link", type: "url" },
+    {
+      id: "restaurant.delivery",
+      label: "Delivery platforms",
+      type: "repeater",
+      max: 5,
+      itemFields: [
+        { id: "platform", label: "Platform", type: "text" },
+        { id: "url", label: "URL", type: "url" },
+      ],
+    },
+    { id: "restaurant.dietary", label: "Dietary options", type: "multiselect", options: opt("Vegetarian", "Vegan", "Gluten-free", "Halal", "Kosher", "Dairy-free") },
+    { id: "restaurant.events", label: "Private events / catering?", type: "yesno" },
+    { id: "restaurant.eventsDetails", label: "Events details", type: "textarea", showIf: { field: "restaurant.events", equals: true } },
+  ],
+};
+
+export const LAW: IndustryProfile = {
+  key: "law",
+  label: "Law Firm",
+  version: 1,
+  pages: [
+    { slug: "home", label: "Home", recommended: true },
+    { slug: "practice-areas", label: "Practice Areas", recommended: true },
+    { slug: "attorneys", label: "Attorneys", recommended: true },
+    { slug: "about", label: "About", recommended: true },
+    { slug: "contact", label: "Contact", recommended: true },
+    { slug: "results", label: "Case Results", recommended: false },
+    ...COMMON_EXTRA_PAGES,
+  ],
+  pageContent: [BLOCK_TESTIMONIALS, BLOCK_FAQS, BLOCK_FAQ_SUGGEST],
+  questions: [
+    {
+      id: "law.practiceAreas",
+      label: "Practice areas",
+      type: "repeater",
+      required: true,
+      max: 20,
+      itemFields: [
+        { id: "name", label: "Practice area", type: "text", required: true },
+        { id: "description", label: "Description", type: "textarea", aiWrite: true },
+      ],
+    },
+    {
+      id: "law.attorneys",
+      label: "Attorneys",
+      type: "repeater",
+      required: true,
+      max: 30,
+      itemFields: [
+        { id: "name", label: "Name", type: "text", required: true },
+        { id: "title", label: "Title", type: "text" },
+        { id: "bio", label: "Bio", type: "textarea", aiWrite: true },
+        { id: "bar", label: "Bar admissions", type: "text" },
+        { id: "education", label: "Education", type: "text" },
+      ],
+    },
+    {
+      id: "law.results",
+      label: "Notable results (real only)",
+      type: "repeater",
+      max: 10,
+      itemFields: [
+        { id: "description", label: "Description", type: "text", required: true },
+        { id: "amount", label: "Amount (optional)", type: "text" },
+      ],
+    },
+    { id: "law.freeConsult", label: "Free consultation?", type: "yesno" },
+    { id: "law.languages", label: "Languages spoken", type: "list", max: 10 },
+    {
+      id: "law.disclaimer",
+      label: "Legal disclaimer",
+      type: "textarea",
+      help: "Leave empty to use our standard disclaimer template.",
+    },
+  ],
+};
+
+export const INDUSTRIES: Record<string, IndustryProfile> = {
+  dental: DENTAL,
+  restaurant: RESTAURANT,
+  law: LAW,
+};

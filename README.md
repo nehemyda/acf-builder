@@ -1,0 +1,75 @@
+# ACF Builder
+
+From a client's Content Creation (CC) form to an AI-designed, ACF Pro–based WordPress site.
+Everything runs locally on one Mac. Planning docs: [docs/README.md](docs/README.md).
+
+## Status
+
+**Phase 1 (Foundation) — done:** auth & roles, multi-tenant orgs, client portal, 7-step CC form (3 industries, autosave, uploads, completeness score), admin pipeline, review (approve / request changes with per-field flags / reject), hold / resume / cancel, Temporal `ProjectWorkflow` as the only writer of project status, append-only audit log, in-app + email notifications.
+
+**Next — Phase 2 (AI Design):** section library, design spec, Gemini generation, preview links, comments, approvals.
+
+## Run it
+
+Needs: Homebrew, Node 24+. One-time install:
+
+```bash
+brew install colima docker docker-compose docker-buildx pnpm composer temporal mkcert restic
+```
+
+Each session, in separate terminals:
+
+```bash
+colima start --cpu 4 --memory 8 --disk 60
+```
+
+```bash
+pnpm infra:up        # Postgres, Redis, S3 (SeaweedFS), Mailpit
+```
+
+```bash
+pnpm temporal        # Temporal dev server (UI: http://localhost:8233)
+```
+
+```bash
+pnpm dev             # web (http://localhost:3000) + worker
+```
+
+First time only:
+
+```bash
+cp .env.example .env   # then set APP_ENCRYPTION_KEY and BETTER_AUTH_SECRET (openssl rand -base64 32)
+pnpm install && pnpm db:migrate && pnpm db:seed
+```
+
+Demo logins are created by the seed — see `apps/web/scripts/seed.ts` (local test accounts only).
+
+## Local services
+
+| What | Where |
+|---|---|
+| App | http://localhost:3000 |
+| Temporal UI | http://localhost:8233 |
+| Mailpit (all outgoing email) | http://localhost:8025 |
+| Postgres | localhost:**5433** (5432 is left free for your own Postgres) |
+| Redis | localhost:**6380** |
+| S3 API (SeaweedFS) | http://localhost:9000 |
+
+## Layout
+
+```
+apps/web        Next.js 16 — portal, admin, API routes (reads .env via symlink to root .env)
+apps/worker     Temporal worker — workflows (deterministic) + activities (DB, email)
+packages/db     Drizzle schema, migrations, audit helper, query ops
+packages/shared Status map + transition rules, roles (used by web AND workflows)
+packages/industries  CC form templates per industry, completeness scoring
+infra/          docker-compose + SeaweedFS S3 credentials
+docs/           Planning docs (source of truth)
+```
+
+## Rules worth knowing
+
+- Project status changes **only** through the Temporal workflow (`lib/temporal.ts → transitionProject`).
+- Import query helpers (`eq`, `and`, …) from `@acfb/db`, never from `drizzle-orm` directly (avoids duplicate drizzle copies).
+- `audit_logs` and `approvals` are append-only — enforced by a database trigger.
+- Secrets live only in the root `.env` (git-ignored). Gemini and ACF Pro keys are added by you in Phase 2/3.

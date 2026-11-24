@@ -1,0 +1,91 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { ChevronLeft } from "lucide-react";
+import { clients, db, eq } from "@acfb/db";
+import { buildFormTemplate, computeCompleteness, getIndustry, type Answers } from "@acfb/industries";
+import { isAdmin } from "@acfb/shared";
+import { AnswersView } from "@/components/cc-form/answers-view";
+import { ProjectHistory } from "@/components/history";
+import { Card, PageHeader, ProgressBar, StatusBadge } from "@/components/ui";
+import { getDraft, getLatestSubmission } from "@/lib/forms";
+import { getAccessibleProject, requireStaff } from "@/lib/session";
+import { ProjectActions, ReviewWorkspace } from "./review";
+
+export default async function AdminProject({ params }: PageProps<"/admin/projects/[id]">) {
+  const u = await requireStaff();
+  const { id } = await params;
+  const p = await getAccessibleProject(u, id);
+  if (!p) notFound();
+
+  const client = await db.query.clients.findFirst({ where: eq(clients.id, p.clientId) });
+  const sub = await getLatestSubmission(p.id);
+  const draft = await getDraft(p.id);
+  // Show the submitted version when there is one; otherwise the client's live draft.
+  const shown = (sub ?? draft)?.data as Answers | undefined;
+  const industry = typeof shown?.["business.industry"] === "string" ? (shown["business.industry"] as string) : null;
+  const completeness = shown ? computeCompleteness(buildFormTemplate(industry), shown) : null;
+  const canReview = isAdmin(u.role) && p.status === "in_review";
+
+  return (
+    <>
+      <Link href="/admin" className="mb-4 inline-flex items-center gap-1 text-sm text-muted hover:text-foreground">
+        <ChevronLeft size={14} /> Pipeline
+      </Link>
+      <PageHeader
+        title={p.name}
+        subtitle={
+          <>
+            {client?.businessName} · {getIndustry(p.industry)?.label ?? "No industry yet"}
+            {sub && <> · Submission v{sub.version}</>}
+          </>
+        }
+        actions={<StatusBadge status={p.status} />}
+      />
+
+      <div className="grid gap-6 lg:grid-cols-[1fr_340px]">
+        <div className="min-w-0">
+          {!shown ? (
+            <Card className="p-6 text-sm text-muted">The client hasn't started the form yet.</Card>
+          ) : canReview ? (
+            <ReviewWorkspace projectId={p.id} answers={shown} />
+          ) : (
+            <>
+              {!sub && <Card className="mb-4 p-3 text-sm text-muted">Live draft — the client is still filling this in.</Card>}
+              <AnswersView answers={shown} />
+            </>
+          )}
+        </div>
+
+        <div className="space-y-4 lg:sticky lg:top-20 lg:self-start">
+          <ProjectActions projectId={p.id} status={p.status} role={u.role} />
+
+          {completeness && (
+            <Card className="p-5">
+              <div className="mb-2 flex justify-between text-sm">
+                <span className="font-medium">Completeness</span>
+                <span className="font-semibold">{completeness.score}%</span>
+              </div>
+              <ProgressBar value={completeness.score} />
+              {completeness.missingRequired.length > 0 && (
+                <div className="mt-4">
+                  <div className="text-xs font-medium text-muted">Missing required</div>
+                  <ul className="mt-1 list-disc pl-5 text-sm">
+                    {completeness.missingRequired.map((m) => (
+                      <li key={m.fieldId}>{m.label}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              <p className="mt-4 text-xs text-muted">An AI summary of weak or missing content arrives in Phase 2 (needs Gemini).</p>
+            </Card>
+          )}
+
+          <Card className="p-5">
+            <h3 className="mb-4 font-semibold">History</h3>
+            <ProjectHistory projectId={p.id} organizationId={p.organizationId} />
+          </Card>
+        </div>
+      </div>
+    </>
+  );
+}

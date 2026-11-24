@@ -1,0 +1,24 @@
+{
+  "name": "acf-builder",
+  "private": true,
+  "packageManager": "pnpm@10.0.0",
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "infra:up": "docker compose -f infra/docker-compose.yml --env-file .env up -d",
+    "infra:down": "docker compose -f infra/docker-compose.yml --env-file .env down",
+    "infra:logs": "docker compose -f infra/docker-compose.yml logs -f",
+    "temporal": "temporal server start-dev --db-filename data/temporal.db --ui-port 8233",
+    "db:generate": "pnpm --filter @acfb/db generate",
+    "db:migrate": "pnpm --filter @acfb/db migrate",
+    "db:seed": "pnpm --filter @acfb/web seed",
+    "db:studio": "pnpm --filter @acfb/db studio"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.7",
+    "tsx": "^4.23.15",
+    "turbo": "^2.11.13",
+    "typescript": "^7.0.2"
+  }
+}

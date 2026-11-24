@@ -1,0 +1,304 @@
+/**
+ * Phase 1 schema — see docs/05-data-model.md.
+ * Design, site, QA and agent tables are added in later phases.
+ */
+import {
+  boolean,
+  index,
+  integer,
+  jsonb,
+  pgEnum,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+import { PROJECT_STATUSES, ROLES } from "@acfb/shared";
+
+const timestamps = {
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow()
+    .$onUpdate(() => new Date()),
+};
+
+export const roleEnum = pgEnum("role", ROLES);
+export const projectStatusEnum = pgEnum("project_status", PROJECT_STATUSES);
+export const actorTypeEnum = pgEnum("actor_type", ["user", "system", "ai_agent"]);
+export const assetKindEnum = pgEnum("asset_kind", ["upload", "stock", "generated"]);
+export const approvalKindEnum = pgEnum("approval_kind", ["cc_form", "design_page", "design_full", "launch", "agent_change"]);
+export const approvalDecisionEnum = pgEnum("approval_decision", ["approved", "changes_requested", "rejected"]);
+export const workflowRunStatusEnum = pgEnum("workflow_run_status", ["running", "completed", "failed"]);
+
+/* ---------------- Better Auth core tables ---------------- */
+
+export const user = pgTable("user", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  email: text("email").notNull().unique(),
+  emailVerified: boolean("email_verified").notNull().default(false),
+  image: text("image"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const session = pgTable("session", {
+  id: text("id").primaryKey(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  token: text("token").notNull().unique(),
+  ipAddress: text("ip_address"),
+  userAgent: text("user_agent"),
+  userId: text("user_id")
+    .notNull()
+    .references(() => user.id, { onDelete: "cascade" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const account = pgTable("account", {
+  id: text("id").primaryKey(),
+  accountId: text("account_id").notNull(),
+  providerId: text("provider_id").notNull(),
+  userId: text("user_id")
+    .notNull()
+    .references(() => user.id, { onDelete: "cascade" }),
+  accessToken: text("access_token"),
+  refreshToken: text("refresh_token"),
+  idToken: text("id_token"),
+  accessTokenExpiresAt: timestamp("access_token_expires_at", { withTimezone: true }),
+  refreshTokenExpiresAt: timestamp("refresh_token_expires_at", { withTimezone: true }),
+  scope: text("scope"),
+  password: text("password"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const verification = pgTable("verification", {
+  id: text("id").primaryKey(),
+  identifier: text("identifier").notNull(),
+  value: text("value").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/* ---------------- Tenancy ---------------- */
+
+export const organizations = pgTable("organizations", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  slug: text("slug").notNull().unique(),
+  settings: jsonb("settings").$type<Record<string, unknown>>().notNull().default({}),
+  ...timestamps,
+});
+
+export const clients = pgTable(
+  "clients",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    businessName: text("business_name").notNull(),
+    contactName: text("contact_name"),
+    contactEmail: text("contact_email"),
+    contactPhone: text("contact_phone"),
+    ...timestamps,
+  },
+  (t) => [index("clients_org_idx").on(t.organizationId)],
+);
+
+export const memberships = pgTable(
+  "memberships",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    role: roleEnum("role").notNull(),
+    /** Set when role = client: limits the user to this client's projects. */
+    clientId: uuid("client_id").references(() => clients.id),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex("memberships_user_org_uq").on(t.userId, t.organizationId)],
+);
+
+/* ---------------- Projects & intake ---------------- */
+
+export const projects = pgTable(
+  "projects",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => clients.id),
+    name: text("name").notNull(),
+    industry: text("industry"),
+    /** Written ONLY by the Temporal ProjectWorkflow (see CLAUDE.md). */
+    status: projectStatusEnum("status").notNull().default("draft"),
+    previousStatus: projectStatusEnum("previous_status"),
+    revisionRound: integer("revision_round").notNull().default(0),
+    revisionLimit: integer("revision_limit").notNull().default(2),
+    assignedTo: text("assigned_to").references(() => user.id),
+    ...timestamps,
+  },
+  (t) => [index("projects_org_status_idx").on(t.organizationId, t.status), index("projects_client_idx").on(t.clientId)],
+);
+
+export interface FieldReviewNote {
+  fieldId: string;
+  label: string;
+  note: string;
+}
+
+/**
+ * CC form answers. One mutable draft row (is_draft = true) per project,
+ * plus immutable submitted versions (version 1, 2, 3…).
+ */
+export const formSubmissions = pgTable(
+  "form_submissions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id),
+    version: integer("version").notNull(),
+    templateVersion: text("template_version").notNull(),
+    data: jsonb("data").$type<Record<string, unknown>>().notNull().default({}),
+    completeness: integer("completeness").notNull().default(0),
+    isDraft: boolean("is_draft").notNull().default(true),
+    submittedBy: text("submitted_by").references(() => user.id),
+    submittedAt: timestamp("submitted_at", { withTimezone: true }),
+    reviewNotes: jsonb("review_notes").$type<FieldReviewNote[]>().notNull().default([]),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex("form_submissions_project_version_uq").on(t.projectId, t.version)],
+);
+
+export const assets = pgTable(
+  "assets",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id),
+    kind: assetKindEnum("kind").notNull().default("upload"),
+    tag: text("tag"),
+    fileName: text("file_name").notNull(),
+    storageKey: text("storage_key").notNull(),
+    mime: text("mime").notNull(),
+    bytes: integer("bytes").notNull(),
+    width: integer("width"),
+    height: integer("height"),
+    sourceMeta: jsonb("source_meta").$type<Record<string, unknown>>(),
+    uploadedBy: text("uploaded_by").references(() => user.id),
+    ...timestamps,
+  },
+  (t) => [index("assets_project_idx").on(t.projectId)],
+);
+
+/** Append-only record of approvals / decisions. */
+export const approvals = pgTable(
+  "approvals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id),
+    kind: approvalKindEnum("kind").notNull(),
+    targetId: uuid("target_id"),
+    pageSlug: text("page_slug"),
+    decision: approvalDecisionEnum("decision").notNull(),
+    byUserId: text("by_user_id")
+      .notNull()
+      .references(() => user.id),
+    onBehalfOf: text("on_behalf_of").references(() => user.id),
+    ip: text("ip"),
+    userAgent: text("user_agent"),
+    note: text("note"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("approvals_project_idx").on(t.projectId)],
+);
+
+/* ---------------- System ---------------- */
+
+export const formTemplates = pgTable(
+  "form_templates",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    key: text("key").notNull(),
+    version: integer("version").notNull(),
+    schema: jsonb("schema").$type<Record<string, unknown>>().notNull(),
+    isActive: boolean("is_active").notNull().default(true),
+    ...timestamps,
+  },
+  (t) => [uniqueIndex("form_templates_key_version_uq").on(t.key, t.version)],
+);
+
+export const workflowRuns = pgTable(
+  "workflow_runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id),
+    workflowType: text("workflow_type").notNull(),
+    temporalWorkflowId: text("temporal_workflow_id").notNull(),
+    temporalRunId: text("temporal_run_id"),
+    status: workflowRunStatusEnum("status").notNull().default("running"),
+    currentStep: text("current_step"),
+    ...timestamps,
+  },
+  (t) => [index("workflow_runs_project_idx").on(t.projectId)],
+);
+
+/** Append-only. Never update or delete rows (see CLAUDE.md). */
+export const auditLogs = pgTable(
+  "audit_logs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    actorType: actorTypeEnum("actor_type").notNull(),
+    actorId: text("actor_id"),
+    action: text("action").notNull(),
+    entityType: text("entity_type").notNull(),
+    entityId: text("entity_id").notNull(),
+    before: jsonb("before"),
+    after: jsonb("after"),
+    meta: jsonb("meta").$type<Record<string, unknown>>(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("audit_logs_entity_idx").on(t.entityType, t.entityId), index("audit_logs_org_created_idx").on(t.organizationId, t.createdAt)],
+);
+
+export const notifications = pgTable(
+  "notifications",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    type: text("type").notNull(),
+    title: text("title").notNull(),
+    body: text("body"),
+    link: text("link"),
+    readAt: timestamp("read_at", { withTimezone: true }),
+    emailedAt: timestamp("emailed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("notifications_user_idx").on(t.userId, t.readAt)],
+);

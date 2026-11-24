@@ -1,0 +1,50 @@
+import { auditLogs, db, user, and, desc, eq } from "@acfb/db";
+import { STATUS_LABELS, type ProjectStatus } from "@acfb/shared";
+import { timeAgo } from "@/lib/utils";
+
+const ACTION_LABELS: Record<string, string> = {
+  "project.created": "Project created",
+  "asset.uploaded": "File uploaded",
+  "approval.recorded": "Decision recorded",
+  "client.created": "Client created",
+};
+
+export function describeAudit(action: string, after: unknown, meta: unknown): string {
+  if (action === "project.status_changed") {
+    const to = (after as { status?: ProjectStatus })?.status;
+    const label = (meta as { label?: string })?.label;
+    return `${label ?? "Status changed"} → ${to ? STATUS_LABELS[to] : "?"}`;
+  }
+  if (action === "asset.uploaded") return `Uploaded ${(after as { fileName?: string })?.fileName ?? "a file"}`;
+  return ACTION_LABELS[action] ?? action;
+}
+
+/** Project history from the append-only audit log. */
+export async function ProjectHistory({ projectId, organizationId, limit = 30 }: { projectId: string; organizationId: string; limit?: number }) {
+  const rows = await db
+    .select({ a: auditLogs, actorName: user.name })
+    .from(auditLogs)
+    .leftJoin(user, eq(user.id, auditLogs.actorId))
+    .where(and(eq(auditLogs.organizationId, organizationId), eq(auditLogs.entityType, "project"), eq(auditLogs.entityId, projectId)))
+    .orderBy(desc(auditLogs.createdAt))
+    .limit(limit);
+
+  if (rows.length === 0) return <p className="text-sm text-muted">No history yet.</p>;
+  return (
+    <ol className="relative space-y-4 border-l border-border pl-4">
+      {rows.map(({ a, actorName }) => {
+        const reason = (a.meta as { reason?: string | null } | null)?.reason;
+        return (
+          <li key={a.id} className="text-sm">
+            <span className="absolute -left-[5px] mt-1.5 h-2.5 w-2.5 rounded-full border-2 border-surface bg-primary" />
+            <div className="font-medium">{describeAudit(a.action, a.after, a.meta)}</div>
+            <div className="text-xs text-muted">
+              {a.actorType === "system" ? "System" : a.actorType === "ai_agent" ? "AI agent" : actorName ?? "Unknown"} · {timeAgo(a.createdAt)}
+            </div>
+            {reason && <div className="mt-1 rounded-md bg-background px-2 py-1 text-xs">“{reason}”</div>}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
