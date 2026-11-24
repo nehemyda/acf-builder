@@ -38,6 +38,8 @@ stateDiagram-v2
     build_failed --> provisioning: Admin retries (from last good step)
 
     qa --> building: Admin rebuilds site
+    ready_for_launch --> qa: Re-run QA (also automatic after an approved AI edit)
+    qa_failed --> qa: Re-run QA (also automatic after an approved AI edit)
     qa --> qa_failed: Checks fail
     qa_failed --> qa: Fixed (Admin / AI agent) + re-run
     qa --> ready_for_launch: All checks pass

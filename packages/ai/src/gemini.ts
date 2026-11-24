@@ -33,7 +33,7 @@ export function aiConfigured(): boolean {
   return Boolean(process.env.GEMINI_API_KEY && process.env.AI_MODEL_DESIGN);
 }
 
-class Session {
+export class Session {
   readonly usage: AiUsageTotals;
   private model: LanguageModel;
   private started = Date.now();
@@ -120,7 +120,7 @@ export function repairToSchema<T>(schema: z.ZodType<T>, value: unknown): { succe
   return last.success ? { success: true, data: last.data } : { success: false, issues: last.error.issues.map((x) => `${x.path.join(".")}: ${x.message}`) };
 }
 
-const SYSTEM = `You are a senior web designer and conversion copywriter building small-business websites.
+export const SYSTEM = `You are a senior web designer and conversion copywriter building small-business websites.
 You design ONLY with a fixed section library and return strict JSON.
 
 Hard rules:

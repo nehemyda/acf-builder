@@ -1,0 +1,229 @@
+/**
+ * AI edit agent (Phase 4). Plain-language request → a small plan of typed
+ * operations on the Design Spec → executed one at a time → validated spec.
+ *
+ * Guardrails (docs/02 §7): the agent only edits the Design Spec (content, layout
+ * variants, backgrounds, colors/fonts, sections). It cannot add or delete pages,
+ * run code, install plugins or touch users. Max 8 operations per request.
+ * Nothing reaches the site without a snapshot, and nothing stays without approval.
+ */
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import {
+  BACKGROUNDS,
+  PAGE_SECTION_TYPES,
+  SECTION_FIELDS,
+  SECTION_LABELS,
+  SECTION_VARIANTS,
+  Tokens,
+  validateSpec,
+  type DesignSpec,
+  type PageSectionT,
+  type SpecIssue,
+} from "@acfb/design-spec";
+import { Session, SYSTEM, type AiUsageTotals } from "./gemini";
+import type { DesignInput } from "./input";
+
+export const AGENT_OPS = ["edit_section", "add_section", "remove_section", "update_tokens", "update_header", "update_footer"] as const;
+export type AgentOpName = (typeof AGENT_OPS)[number];
+
+export interface AgentOp {
+  op: AgentOpName;
+  page?: string;
+  sectionId?: string;
+  sectionType?: string;
+  afterSectionId?: string | null;
+  instruction: string;
+  result?: "done" | "skipped" | "failed";
+  note?: string;
+}
+
+export interface AgentPlan {
+  summary: string;
+  operations: AgentOp[];
+  refusal: string | null;
+}
+
+export interface SpecChange {
+  path: string;
+  label: string;
+  before: unknown;
+  after: unknown;
+}
+
+function siteOutline(spec: DesignSpec) {
+  return spec.pages
+    .map(
+      (p) =>
+        `Page "${p.title}" (slug ${p.slug}):\n` +
+        p.sections.map((s) => `  - ${s.id}: ${s.type}/${s.variant}/${s.background} — ${JSON.stringify(s.fields).slice(0, 160)}`).join("\n"),
+    )
+    .join("\n");
+}
+
+/** Step 1: turn the request into operations. */
+export async function planAgentEdit(spec: DesignSpec, request: string): Promise<{ plan: AgentPlan; usage: AiUsageTotals }> {
+  const ai = new Session();
+  const slugs = spec.pages.map((p) => p.slug);
+  const ids = spec.pages.flatMap((p) => p.sections.map((s) => s.id));
+  const Plan = z.object({
+    summary: z.string().max(300),
+    refusal: z.string().max(300).nullable(),
+    operations: z
+      .array(
+        z.object({
+          op: z.enum(AGENT_OPS),
+          page: z.enum(slugs as [string, ...string[]]).nullable(),
+          sectionId: z.enum(ids as [string, ...string[]]).nullable(),
+          sectionType: z.enum(PAGE_SECTION_TYPES as [string, ...string[]]).nullable(),
+          afterSectionId: z.enum(ids as [string, ...string[]]).nullable(),
+          instruction: z.string().max(400),
+        }),
+      )
+      .max(8),
+  });
+  const out = await ai.object(
+    Plan,
+    SYSTEM,
+    `An agency admin asked for this change to a live client website:
+"""${request}"""
+
+Plan it as a short list of operations (max 8):
+- edit_section: change one existing section (needs page + sectionId). Text, items, layout variant or background.
+- add_section: insert a new section (needs page + sectionType; afterSectionId = section to insert after, or null for the end).
+- remove_section: remove one section (needs page + sectionId). Only if the request clearly asks.
+- update_tokens: site-wide colors / fonts / corner radius / spacing / button style.
+- update_header / update_footer: the global header or footer.
+Each operation's "instruction" says exactly what to do. Prefer the smallest change that satisfies the request.
+If the request needs something you cannot do (new pages, deleting pages, plugins, code, users, anything outside the site's design and content), set "refusal" to a short explanation and return no operations.
+Never invent facts (prices, credentials, reviews); use "[[NEEDS CONTENT: …]]" for facts that aren't in the site.
+
+Section library: ${PAGE_SECTION_TYPES.map((t) => `${t} (${SECTION_VARIANTS[t].join("/")})`).join(", ")}
+Current tokens: ${JSON.stringify(spec.tokens)}
+Current site:
+${siteOutline(spec)}`,
+  );
+  const operations: AgentOp[] = out.operations.map((o) => ({
+    op: o.op,
+    page: o.page ?? undefined,
+    sectionId: o.sectionId ?? undefined,
+    sectionType: o.sectionType ?? undefined,
+    afterSectionId: o.afterSectionId,
+    instruction: o.instruction,
+  }));
+  return { plan: { summary: out.summary, operations, refusal: out.refusal }, usage: ai.usage };
+}
+
+/** Step 2: execute operations one by one. Failed operations are reported, never half-applied. */
+export async function executeAgentPlan(
+  spec: DesignSpec,
+  ops: AgentOp[],
+  input: DesignInput,
+  log?: (tool: string, inputValue: unknown, output: unknown, ok: boolean, ms: number) => Promise<void>,
+): Promise<{ spec: DesignSpec; ops: AgentOp[]; issues: SpecIssue[]; usage: AiUsageTotals }> {
+  const ai = new Session();
+  const next: DesignSpec = JSON.parse(JSON.stringify(spec));
+  const photos = JSON.stringify(input.photos.map((p) => ({ assetId: p.assetId, tag: p.tag })));
+  const done: AgentOp[] = [];
+
+  for (const op of ops) {
+    const t = Date.now();
+    const r: AgentOp = { ...op };
+    try {
+      const page = op.page ? next.pages.find((p) => p.slug === op.page) : undefined;
+      if (op.op === "edit_section") {
+        const idx = page?.sections.findIndex((s) => s.id === op.sectionId) ?? -1;
+        if (!page || idx < 0) throw new Error("Section not found");
+        const s = page.sections[idx]!;
+        const out = await ai.object(
+          z.object({ variant: z.enum(SECTION_VARIANTS[s.type]), background: z.enum(BACKGROUNDS), fields: SECTION_FIELDS[s.type] }),
+          SYSTEM,
+          `Edit this "${s.type}" section on the "${page.title}" page. Do exactly this, keep everything else the same:\n${op.instruction}\n\nCurrent: ${JSON.stringify({ variant: s.variant, background: s.background, fields: s.fields })}\nClient photos: ${photos}`,
+        );
+        page.sections[idx] = { ...s, variant: out.variant, background: out.background, fields: out.fields } as PageSectionT;
+      } else if (op.op === "add_section") {
+        const type = op.sectionType as PageSectionT["type"] | undefined;
+        if (!page || !type || !(PAGE_SECTION_TYPES as string[]).includes(type)) throw new Error("Page or section type missing");
+        const out = await ai.object(
+          z.object({ variant: z.enum(SECTION_VARIANTS[type]), background: z.enum(BACKGROUNDS), fields: SECTION_FIELDS[type] }),
+          SYSTEM,
+          `Create a new "${SECTION_LABELS[type]}" section for the "${page.title}" page of ${next.site.name}:\n${op.instruction}\n\nUse only facts from the site and brief; otherwise "[[NEEDS CONTENT: …]]".\nOther sections on the page: ${page.sections.map((s) => `${s.type}/${s.background}`).join(", ")} (pick a background that keeps rhythm).\nBusiness brief: ${JSON.stringify({ business: input.business, goals: input.goals, services: input.services, faqs: input.faqs })}\nClient photos: ${photos}`,
+        );
+        const section = { id: `sec_${type}_${randomUUID().slice(0, 6)}`, type, variant: out.variant, background: out.background, fields: out.fields } as PageSectionT;
+        const after = op.afterSectionId ? page.sections.findIndex((s) => s.id === op.afterSectionId) : -1;
+        page.sections.splice(after >= 0 ? after + 1 : page.sections.length, 0, section);
+        r.note = `Added ${section.id}`;
+      } else if (op.op === "remove_section") {
+        if (!page) throw new Error("Page not found");
+        if (page.sections.length <= 1) throw new Error("A page must keep at least one section");
+        const before = page.sections.length;
+        page.sections = page.sections.filter((s) => s.id !== op.sectionId);
+        if (page.sections.length === before) throw new Error("Section not found");
+      } else if (op.op === "update_tokens") {
+        next.tokens = await ai.object(Tokens, SYSTEM, `Update the site design tokens: ${op.instruction}\nChange only what is asked. Current: ${JSON.stringify(next.tokens)}`);
+      } else if (op.op === "update_header" || op.op === "update_footer") {
+        const key = op.op === "update_header" ? "header" : "footer";
+        const g = next.global[key];
+        const out = await ai.object(
+          z.object({ variant: z.enum(SECTION_VARIANTS[key]), background: z.enum(BACKGROUNDS), fields: SECTION_FIELDS[key] }),
+          SYSTEM,
+          `Edit the site ${key}: ${op.instruction}\nKeep everything else. Current: ${JSON.stringify({ variant: g.variant, background: g.background, fields: g.fields })}\nSite pages: ${next.pages.map((p) => (p.slug === "home" ? "/" : `/${p.slug}`)).join(", ")}`,
+        );
+        (next.global as Record<string, unknown>)[key] = { ...g, variant: out.variant, background: out.background, fields: out.fields };
+      }
+      r.result = "done";
+      await log?.(op.op, op, { ok: true, note: r.note ?? null }, true, Date.now() - t);
+    } catch (e) {
+      r.result = "failed";
+      r.note = (e as Error).message.slice(0, 200);
+      await log?.(op.op, op, { error: r.note }, false, Date.now() - t);
+    }
+    done.push(r);
+  }
+
+  const v = validateSpec(JSON.parse(JSON.stringify(next)));
+  if (!v.ok || !v.spec) throw new Error(`The edited design is invalid: ${v.issues.filter((i) => i.level === "error").map((i) => i.message).join("; ")}`);
+  return { spec: v.spec, ops: done, issues: v.issues, usage: ai.usage };
+}
+
+/** Human-readable field-level diff between two specs. */
+export function diffSpecs(a: DesignSpec, b: DesignSpec): SpecChange[] {
+  const out: SpecChange[] = [];
+  const leaf = (x: unknown) => x === null || typeof x !== "object";
+  const walk = (x: unknown, y: unknown, path: string, label: string) => {
+    if (JSON.stringify(x) === JSON.stringify(y)) return;
+    if (leaf(x) || leaf(y) || Array.isArray(x) !== Array.isArray(y)) {
+      out.push({ path, label, before: x ?? null, after: y ?? null });
+      return;
+    }
+    if (Array.isArray(x) && Array.isArray(y) && x.length !== y.length) {
+      out.push({ path, label: `${label} (${x.length} → ${y.length} items)`, before: x, after: y });
+      return;
+    }
+    const keys = new Set([...Object.keys(x as object), ...Object.keys(y as object)]);
+    for (const k of keys) walk((x as Record<string, unknown>)[k], (y as Record<string, unknown>)[k], `${path}.${k}`, `${label} › ${k}`);
+  };
+  walk(a.tokens, b.tokens, "tokens", "Theme");
+  walk(a.global.header, b.global.header, "global.header", "Header");
+  walk(a.global.footer, b.global.footer, "global.footer", "Footer");
+  for (const pb of b.pages) {
+    const pa = a.pages.find((p) => p.slug === pb.slug);
+    if (!pa) continue;
+    for (const sb of pb.sections) {
+      const sa = pa.sections.find((s) => s.id === sb.id);
+      const name = `${pb.title} › ${SECTION_LABELS[sb.type]}`;
+      if (!sa) out.push({ path: `pages.${pb.slug}.${sb.id}`, label: `${name} (new section)`, before: null, after: sb.fields });
+      else walk({ variant: sa.variant, background: sa.background, ...sa.fields }, { variant: sb.variant, background: sb.background, ...sb.fields }, `pages.${pb.slug}.${sb.id}`, name);
+    }
+    for (const sa of pa.sections) {
+      if (!pb.sections.some((s) => s.id === sa.id)) out.push({ path: `pages.${pb.slug}.${sa.id}`, label: `${pb.title} › ${SECTION_LABELS[sa.type]} (removed)`, before: sa.fields, after: null });
+    }
+  }
+  return out;
+}
+
+/** Pages touched by a set of changes (for before/after screenshots). */
+export function changedPages(changes: SpecChange[], spec: DesignSpec): string[] {
+  if (changes.some((c) => c.path.startsWith("tokens") || c.path.startsWith("global"))) return spec.pages.map((p) => p.slug).slice(0, 3);
+  return [...new Set(changes.map((c) => c.path.split(".")[1]!).filter(Boolean))];
+}

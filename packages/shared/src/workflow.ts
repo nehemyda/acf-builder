@@ -80,6 +80,8 @@ export const TRANSITIONS: readonly TransitionRule[] = [
   { from: "building", to: "qa", roles: SYSTEM, label: "Build done" },
   { from: "qa", to: "building", roles: ADMIN, label: "Rebuild site" },
   { from: "qa_failed", to: "building", roles: ADMIN, label: "Rebuild site" },
+  { from: "ready_for_launch", to: "qa", roles: ADMIN, label: "Re-run QA" },
+  { from: "ready_for_launch", to: "building", roles: ADMIN, label: "Rebuild site" },
 
   // QA + launch (Phase 4)
   { from: "qa", to: "qa_failed", roles: SYSTEM, label: "QA failed" },

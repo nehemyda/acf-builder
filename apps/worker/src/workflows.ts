@@ -33,6 +33,12 @@ const site = wf.proxyActivities<typeof activities>({
   retry: { maximumAttempts: 2, initialInterval: "5 seconds" },
 });
 
+// QA drives a browser + Lighthouse over every page; one attempt, generous timeout.
+const qa = wf.proxyActivities<typeof activities>({
+  startToCloseTimeout: "30 minutes",
+  retry: { maximumAttempts: 1 },
+});
+
 export const transitionUpdate = wf.defineUpdate<ProjectStatus, [TransitionRequest]>("transition");
 export const statusQuery = wf.defineQuery<ProjectStatus>("status");
 
@@ -109,6 +115,23 @@ export async function snapshotSiteWorkflow(input: { projectId: string; envId: st
   }
 }
 
+/* ---------------- QA (Phase 4) ---------------- */
+
+export type QaResult = { ok: true; passed: boolean; runId: string; fail: number; warning: number } | { ok: false; error: string; runId?: string };
+
+export async function qaWorkflow({ projectId, actorId }: { projectId: string; actorId: string | null }): Promise<QaResult> {
+  let runId: string | undefined;
+  try {
+    ({ runId } = await qa.startQaRun({ projectId, actorId }));
+    const r = await qa.runQaChecks({ runId });
+    return { ok: true, passed: r.passed, runId, fail: r.summary.fail, warning: r.summary.warning };
+  } catch (e) {
+    const error = errText(e);
+    if (runId) await qa.failQaRun({ runId, error });
+    return { ok: false, error, runId };
+  }
+}
+
 /* ---------------- Design child workflow ---------------- */
 
 export interface DesignJob {
@@ -142,7 +165,7 @@ export async function designWorkflow(job: DesignJob): Promise<CreateDesignResult
 
 /* ---------------- Project workflow ---------------- */
 
-type Job = { kind: "system"; req: TransitionRequest } | { kind: "design"; job: DesignJob } | { kind: "provision" } | { kind: "build" };
+type Job = { kind: "system"; req: TransitionRequest } | { kind: "design"; job: DesignJob } | { kind: "provision" } | { kind: "build" } | { kind: "qa"; actorId: string | null };
 
 const SYS = { actorType: "system", actorId: null, actorRole: null } as const;
 
@@ -196,6 +219,8 @@ export async function projectWorkflow({ projectId }: { projectId: string }): Pro
         queue.push({ kind: "provision" });
       } else if (req.to === "building") {
         queue.push({ kind: "build" });
+      } else if (req.to === "qa") {
+        queue.push({ kind: "qa", actorId: req.actorType === "user" ? req.actorId : null });
       }
       return status;
     } finally {
@@ -221,6 +246,8 @@ export async function projectWorkflow({ projectId }: { projectId: string }): Pro
     queue.push({ kind: "provision" });
   } else if (status === "building") {
     queue.push({ kind: "build" });
+  } else if (status === "qa") {
+    queue.push({ kind: "qa", actorId: null });
   }
 
   const done = () => TERMINAL_STATUSES.includes(status);
@@ -236,6 +263,17 @@ export async function projectWorkflow({ projectId }: { projectId: string }): Pro
       const res = await wf.executeChild(provisionSiteWorkflow, { args: [{ projectId }], workflowId: `provision-${projectId}-${wf.uuid4()}` });
       if (status === "provisioning") {
         await transition(res.ok ? { to: "building", ...SYS, meta: { envId: res.envId } } : { to: "build_failed", ...SYS, reason: res.error, meta: { error: res.error, step: "provisioning" } });
+      }
+      continue;
+    }
+    if (job.kind === "qa") {
+      const res = await wf.executeChild(qaWorkflow, { args: [{ projectId, actorId: job.actorId }], workflowId: `qa-${projectId}-${wf.uuid4()}` });
+      if (status === "qa") {
+        await transition(
+          res.ok && res.passed
+            ? { to: "ready_for_launch", ...SYS, meta: { qaRunId: res.runId, warnings: res.warning } }
+            : { to: "qa_failed", ...SYS, reason: res.ok ? `${res.fail} check(s) failed` : res.error, meta: { qaRunId: res.runId ?? null, error: res.ok ? null : res.error } },
+        );
       }
       continue;
     }
@@ -265,4 +303,41 @@ export async function projectWorkflow({ projectId }: { projectId: string }): Pro
 
   await wf.condition(wf.allHandlersFinished);
   return status;
+}
+
+/* ---------------- AI edit agent (Phase 4) ---------------- */
+
+const agent = wf.proxyActivities<typeof activities>({
+  startToCloseTimeout: "20 minutes",
+  retry: { maximumAttempts: 1 },
+});
+
+export interface AgentDecision {
+  decision: "approve" | "discard";
+  actorId: string;
+}
+export const agentDecisionSignal = wf.defineSignal<[AgentDecision]>("agentDecision");
+
+/**
+ * Plan → snapshot + before shots → edit + deploy to staging + after shots →
+ * wait (durably, up to 7 days) for an Admin to approve or discard.
+ */
+export async function agentWorkflow({ sessionId }: { sessionId: string }): Promise<string> {
+  let decision: AgentDecision | null = null;
+  wf.setHandler(agentDecisionSignal, (d) => {
+    decision ??= d;
+  });
+  try {
+    const { refused } = await agent.agentPlanStep({ sessionId });
+    if (refused) return "refused";
+    await agent.agentBeforeStep({ sessionId });
+    await agent.agentApplyStep({ sessionId });
+  } catch (e) {
+    await agent.agentFailStep({ sessionId, error: errText(e) });
+    return "failed";
+  }
+  const got = await wf.condition(() => decision !== null, "7 days");
+  const d = decision as AgentDecision | null;
+  await agent.agentFinalizeStep({ sessionId, decision: got && d ? d.decision : "expired", actorId: d?.actorId ?? null });
+  return got && d ? d.decision : "expired";
 }

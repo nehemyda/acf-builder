@@ -11,3 +11,4 @@ export {
   type GenerateResult,
   type RevisionNote,
 } from "./gemini";
+export { planAgentEdit, executeAgentPlan, diffSpecs, changedPages, AGENT_OPS, type AgentOp, type AgentPlan, type SpecChange } from "./agent";

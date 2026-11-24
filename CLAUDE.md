@@ -25,6 +25,8 @@ Platform that turns a client's Content Creation (CC) form into an AI-designed, A
 - ACF field keys are stable: `field_acfb_{section}_{field}`.
 - Preview ↔ WordPress parity: `wordpress/starter-theme/inc/sections.php` mirrors `packages/sections` class-for-class. Change both together, keep class strings literal in PHP (Tailwind scans them; never build class names inside `printf`), then run `pnpm parity <projectId>`.
 - ACF field groups and the import payload are generated from the Design Spec Zod schemas (`packages/acf-compiler`) — never hand-edit `acf-json/`.
+- The AI agent only edits the Design Spec through typed operations (`packages/ai/src/agent.ts`) — never raw files, SQL or WP-CLI. Snapshot first; changes stay only after an Admin approves; discard/failure restores.
+- QA (`apps/worker/src/qa/activities.ts`) is the safety net: when it finds a problem in generated sites, fix the generator (section components, validator, plugin setup), not just the one site.
 - Site operations go through `apps/worker/src/sites/activities.ts`; each step must be idempotent and record itself in `site_environments.steps`. Snapshot before anything destructive.
 - Tenant isolation through `organization_id` + Postgres RLS on every tenant table.
 

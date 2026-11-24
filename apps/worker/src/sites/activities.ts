@@ -246,6 +246,8 @@ export async function installPlugins({ envId }: { envId: string }) {
   await wp(env.containerName, ["eval", "if (function_exists('acf_pro_activate_license')) { acf_pro_activate_license(ACF_PRO_LICENSE, true, true); }"]).catch(() => undefined);
   // Rank Math: skip its setup wizard on fresh installs.
   await wp(env.containerName, ["option", "update", "rank_math_wizard_completed", "1"]).catch(() => undefined);
+  // Without this Rank Math prints no SEO tags at all (found by QA: "missing meta description").
+  await wp(env.containerName, ["option", "update", "rank_math_registration_skip", "1"]).catch(() => undefined);
   await setStep(envId, null, "plugins");
 }
 

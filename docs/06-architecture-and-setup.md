@@ -238,3 +238,34 @@ Every step records itself in `site_environments.steps`, so **Retry build** resum
 **Restore** always takes a `pre_restore` snapshot first.
 
 **Parity check:** `pnpm parity <projectId>` screenshots preview vs WordPress for every page at 1440/375 and reports pixel difference (first build: 0.02–0.09%).
+
+## 11. QA and the AI edit agent (Phase 4, as built)
+
+**QA** runs automatically whenever a project reaches `qa` (after every build, and after an approved AI edit). One run ≈ 1 minute for 5 pages.
+
+| Category | How | Fails when |
+|---|---|---|
+| Visual | Playwright screenshots of `/render` (approved design) vs WordPress at 1440/768/375, `pixelmatch` | > 2% pixels differ (warning > 0.5%) |
+| Errors | broken requests on the site's own host, console errors | any broken request |
+| Accessibility | `@axe-core/playwright`, WCAG 2.1 A/AA | serious/critical violations |
+| Performance | Lighthouse 13 (mobile, simulated throttling) on every page | score < 50 (warning < 90) |
+| SEO | title, meta description, one H1, alt text, lang, viewport; Lighthouse SEO audits (except `is-crawlable` on staging) | missing title / viewport / alt text |
+| Links | every internal link fetched; tel:/mailto: format | any 4xx/5xx |
+| Forms | the contact form is submitted for real; the email must arrive in Mailpit | no email within 10s |
+| Content | `[[NEEDS CONTENT]]` placeholders | (warning only) |
+
+Pass → `ready_for_launch`; any failure → `qa_failed` (Re-run QA, Rebuild, or fix with the agent).
+
+**AI edit agent** (`/admin/projects/{id}/agent`, Admins):
+
+```
+request → plan (≤ 8 typed operations) → pre_agent snapshot + "before" screenshots
+        → edit Design Spec → new design version (agent_edit) → deploy to staging
+        → field-level diff + "after" screenshots → wait for Admin (Temporal signal, up to 7 days)
+approve → design becomes the approved design (rebuilds keep it) → QA re-runs
+discard / failure / 7-day timeout → restore the pre_agent snapshot
+```
+
+Operations: `edit_section`, `add_section`, `remove_section`, `update_tokens`, `update_header`, `update_footer`.
+The agent cannot add or delete pages, run code, install plugins or touch users; it refuses such requests.
+Every step is logged in `agent_actions` (append-only).

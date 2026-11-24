@@ -15,7 +15,7 @@ await pool.query(`
   END;
   $$ LANGUAGE plpgsql;
 `);
-for (const table of ["audit_logs", "approvals"]) {
+for (const table of ["audit_logs", "approvals", "agent_actions"]) {
   await pool.query(`DROP TRIGGER IF EXISTS ${table}_append_only ON ${table};`);
   await pool.query(
     `CREATE TRIGGER ${table}_append_only BEFORE UPDATE OR DELETE ON ${table} FOR EACH ROW EXECUTE FUNCTION acfb_block_mutation();`,

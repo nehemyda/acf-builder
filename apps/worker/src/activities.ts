@@ -94,7 +94,11 @@ function noteFor(p: ProjectRow, from: ProjectStatus, req: TransitionRequest): No
     case "build_failed":
       return { audience: "staff", title: `Site build failed: ${p.name}`, body: typeof req.meta?.error === "string" ? req.meta.error : "See the project for details.", path: `/admin/projects/${p.id}` };
     case "qa":
-      return { audience: "staff", title: `WordPress site built: ${p.name}`, body: `The staging site for "${p.name}" is built from the approved design and ready to check.`, path: `/admin/projects/${p.id}` };
+      return { audience: "staff", title: `WordPress site built: ${p.name}`, body: `The staging site for "${p.name}" is built. Automated QA is running now.`, path: `/admin/projects/${p.id}` };
+    case "qa_failed":
+      return { audience: "staff", title: `QA failed: ${p.name}`, body: `${req.reason ?? "Some checks failed."} Open the QA report to see what needs fixing.`, path: `/admin/projects/${p.id}/qa` };
+    case "ready_for_launch":
+      return { audience: "staff", title: `Ready for launch: ${p.name}`, body: `All QA checks passed for "${p.name}".`, path: `/admin/projects/${p.id}/qa` };
     default:
       return null;
   }
@@ -133,3 +137,5 @@ async function notifyForTransition(p: ProjectRow, from: ProjectStatus, req: Tran
   }
 }
 export * from "./sites/activities";
+export * from "./qa/activities";
+export * from "./agent/activities";

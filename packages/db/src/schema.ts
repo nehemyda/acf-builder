@@ -476,3 +476,115 @@ export const snapshots = pgTable(
   },
   (t) => [index("snapshots_env_idx").on(t.environmentId)],
 );
+
+/* ---------------- QA + AI agent (Phase 4) ---------------- */
+
+export const qaStatusEnum = pgEnum("qa_status", ["running", "passed", "failed", "error"]);
+
+export interface QaCheck {
+  id: string;
+  category: "visual" | "accessibility" | "performance" | "seo" | "links" | "forms" | "content" | "errors";
+  page: string | null;
+  viewport: number | null;
+  level: "pass" | "warning" | "fail";
+  title: string;
+  detail?: string;
+  value?: number;
+  /** S3 keys (diff images, screenshots). */
+  files?: Record<string, string>;
+}
+
+export const qaRuns = pgTable(
+  "qa_runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id),
+    environmentId: uuid("environment_id")
+      .notNull()
+      .references(() => siteEnvironments.id),
+    designId: uuid("design_id"),
+    status: qaStatusEnum("status").notNull().default("running"),
+    checks: jsonb("checks").$type<QaCheck[]>().notNull().default([]),
+    summary: jsonb("summary").$type<{ pass: number; warning: number; fail: number; scores?: Record<string, number> }>(),
+    currentStep: text("current_step"),
+    error: text("error"),
+    triggeredBy: text("triggered_by"),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("qa_runs_project_idx").on(t.projectId)],
+);
+
+export const agentStatusEnum = pgEnum("agent_status", ["planning", "working", "awaiting_approval", "applied", "discarded", "failed"]);
+
+export interface AgentOperation {
+  op: "edit_section" | "add_section" | "remove_section" | "update_tokens" | "update_header" | "update_footer";
+  page?: string;
+  sectionId?: string;
+  sectionType?: string;
+  afterSectionId?: string | null;
+  instruction: string;
+  /** Filled after execution. */
+  result?: "done" | "skipped" | "failed";
+  note?: string;
+}
+
+export interface SpecChange {
+  path: string;
+  label: string;
+  before: unknown;
+  after: unknown;
+}
+
+export const agentSessions = pgTable(
+  "agent_sessions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id),
+    environmentId: uuid("environment_id")
+      .notNull()
+      .references(() => siteEnvironments.id),
+    requestedBy: text("requested_by")
+      .notNull()
+      .references(() => user.id),
+    request: text("request").notNull(),
+    status: agentStatusEnum("status").notNull().default("planning"),
+    plan: jsonb("plan").$type<AgentOperation[]>().notNull().default([]),
+    summary: text("summary"),
+    changes: jsonb("changes").$type<SpecChange[]>().notNull().default([]),
+    baseDesignId: uuid("base_design_id"),
+    resultDesignId: uuid("result_design_id"),
+    preSnapshotId: uuid("pre_snapshot_id"),
+    /** { [page]: { before: key, after: key } } — 1440px screenshots in S3. */
+    screenshots: jsonb("screenshots").$type<Record<string, { before?: string; after?: string }>>(),
+    aiUsage: jsonb("ai_usage").$type<AiUsage>(),
+    error: text("error"),
+    decidedBy: text("decided_by"),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [index("agent_sessions_project_idx").on(t.projectId)],
+);
+
+/** Every step the agent takes (append-only). */
+export const agentActions = pgTable(
+  "agent_actions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    sessionId: uuid("session_id")
+      .notNull()
+      .references(() => agentSessions.id),
+    seq: integer("seq").notNull(),
+    tool: text("tool").notNull(),
+    input: jsonb("input"),
+    output: jsonb("output"),
+    ok: boolean("ok").notNull().default(true),
+    durationMs: integer("duration_ms"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("agent_actions_session_idx").on(t.sessionId, t.seq)],
+);

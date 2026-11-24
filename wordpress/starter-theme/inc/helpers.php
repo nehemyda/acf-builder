@@ -78,8 +78,10 @@ function acfb_bg_class(string $bg): string {
         'dark' => 'bg-(--c-text) text-(--c-bg)',
     ][$bg] ?? 'bg-(--c-bg) text-(--c-text)';
 }
+/** Same rule as muted() in primitives.tsx: full-strength text on the primary color (WCAG AA). */
 function acfb_muted(string $bg): string {
-    return ($bg === 'background' || $bg === 'surface') ? 'text-(--c-muted)' : 'opacity-80';
+    if ($bg === 'background' || $bg === 'surface') return 'text-(--c-muted)';
+    return $bg === 'dark' ? 'opacity-80' : '';
 }
 function acfb_on_color(string $bg): bool {
     return $bg === 'primary' || $bg === 'dark';
@@ -97,7 +99,7 @@ function acfb_container_class(string $class = '', bool $narrow = false): string 
 
 function acfb_eyebrow(?string $text, string $bg): void {
     if (!$text) return;
-    printf('<div class="%s">%s</div>', esc_attr(acfb_cx('mb-3 text-sm font-semibold uppercase tracking-wider', acfb_on_color($bg) ? 'opacity-90' : 'text-(--c-primary)')), esc_html($text));
+    printf('<div class="%s">%s</div>', esc_attr(acfb_cx('mb-3 text-sm font-semibold uppercase tracking-wider', $bg === 'dark' ? 'opacity-90' : ($bg === 'primary' ? '' : 'text-(--c-primary)'))), esc_html($text));
 }
 
 function acfb_h2(?string $text, string $class = ''): void {

@@ -40,8 +40,11 @@ const BG: Record<Bg, string> = {
   primary: "bg-(--c-primary) text-(--c-on-primary)",
   dark: "bg-(--c-text) text-(--c-bg)",
 };
-/** Muted text that still works on colored backgrounds. */
-export const muted = (bg: Bg) => (bg === "background" || bg === "surface" ? "text-(--c-muted)" : "opacity-80");
+/**
+ * Muted text that still meets WCAG AA. On the primary color, text stays full
+ * strength: the validator only guarantees 4.5:1 for unfaded text there (QA found 4.26:1 at 80%).
+ */
+export const muted = (bg: Bg) => (bg === "background" || bg === "surface" ? "text-(--c-muted)" : bg === "dark" ? "opacity-80" : "");
 export const onColor = (bg: Bg) => bg === "primary" || bg === "dark";
 
 /** Every section is wrapped so previews can pin comments to it (data-section-id). */
@@ -71,7 +74,7 @@ export function Container({ children, className, narrow }: { children: ReactNode
 
 export function Eyebrow({ children, bg }: { children: ReactNode; bg: Bg }) {
   return (
-    <div className={cx("mb-3 text-sm font-semibold uppercase tracking-wider", onColor(bg) ? "opacity-90" : "text-(--c-primary)")}>{children}</div>
+    <div className={cx("mb-3 text-sm font-semibold uppercase tracking-wider", bg === "dark" ? "opacity-90" : bg === "primary" ? "" : "text-(--c-primary)")}>{children}</div>
   );
 }
 

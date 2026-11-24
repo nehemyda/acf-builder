@@ -109,6 +109,17 @@ export function SiteControls({ projectId, status, admin, failure, site, env, dep
         </div>
       )}
 
+      {admin && ["qa_failed", "ready_for_launch", "live"].includes(status) && (
+        <a href={`/admin/projects/${projectId}/agent`} className="flex items-center justify-center gap-2 rounded-lg bg-primary-soft px-3 py-2 text-sm font-medium text-primary hover:bg-primary/15">
+          ✨ Edit site with AI agent
+        </a>
+      )}
+      {["qa", "qa_failed", "ready_for_launch", "live"].includes(status) && (
+        <a href={`/admin/projects/${projectId}/qa`} className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline">
+          {status === "qa" ? "QA running — view report" : status === "qa_failed" ? "QA failed — view report" : "View QA report"} →
+        </a>
+      )}
+
       {admin && (status === "qa" || status === "qa_failed") && (
         <Button size="sm" variant="secondary" disabled={busy || working} onClick={() => run(() => staffTransition({ projectId, to: "building" }))}>
           <RefreshCw size={14} /> Rebuild site

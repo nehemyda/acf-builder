@@ -71,3 +71,8 @@ export async function startWorkflow(type: string, workflowId: string, arg: unkno
   const client = await getClient();
   await client.workflow.start(type, { taskQueue: TASK_QUEUE, workflowId, args: [arg] });
 }
+
+export async function signalWorkflow(workflowId: string, signal: string, arg: unknown) {
+  const client = await getClient();
+  await client.workflow.getHandle(workflowId).signal(signal, arg);
+}

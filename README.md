@@ -11,7 +11,9 @@ Everything runs locally on one Mac. Planning docs: [docs/README.md](docs/README.
 
 **Phase 3 (Build) — done:** MariaDB + Traefik + WordPress container per site, WP-CLI install, Composer plugin bundle (ACF Pro with license activation, Rank Math, Safe SVG), starter theme whose PHP sections mirror the React preview class-for-class, ACF field groups generated from the Design Spec schemas, content import (pages, sections, Theme Options, menu, media, SEO), git repo per site, restic snapshots (pre/post build, manual, pre-restore) with one-click restore, admin Site panel (live steps, staging link, credentials on demand, retry / rebuild). Measured parity with the approved preview: 0.02–0.09% pixel difference.
 
-**Next — Phase 4 (QA + AI agent):** automated QA suite (visual diff, Lighthouse, accessibility, links), AI edit agent with diff / approve / rollback, stock photos.
+**Phase 4 (QA + AI agent) — done:** automated QA after every build and AI edit (visual parity at 3 widths, axe accessibility, Lighthouse on every page, SEO basics, internal links, real contact-form submission checked in Mailpit, PHP/console errors, missing-content placeholders) with a QA report page; AI edit agent (plain-language request → typed plan → snapshot → staging deploy → field diff + before/after screenshots → approve or discard/restore), durable approval wait in Temporal, append-only agent log. QA caught and fixed 3 real accessibility/SEO bugs in the generated sites.
+
+**Next — Phase 5 (Demo polish):** launch to a "live" environment, stock photos (needs an Unsplash/Pexels key), demo seed data and script rehearsal.
 
 ## Run it
 

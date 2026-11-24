@@ -47,8 +47,12 @@ export function fixTokenContrast(tokens: Tokens): { tokens: Tokens; fixes: SpecI
     ["text", "surface", 4.5],
     ["textMuted", "background", 4.5],
     ["textMuted", "surface", 4.5],
+    // The primary color is also used for small text (eyebrows, links, stat numbers),
+    // so it needs full AA text contrast on both page backgrounds (QA found 3:1 was not enough).
+    // Adjust it first, then pick button text for the final primary.
+    ["primary", "background", 4.5],
+    ["primary", "surface", 4.5],
     ["primaryContrast", "primary", 4.5],
-    ["primary", "background", 3],
   ];
   for (const [fg, bg, min] of pairs) {
     const before = c[fg];
