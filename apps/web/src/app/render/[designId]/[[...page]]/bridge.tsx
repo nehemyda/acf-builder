@@ -28,7 +28,117 @@ type InMsg =
   | { type: "acfb:focus"; sectionId: string }
   | { type: "acfb:drawings"; drawings: DrawingMsg[] }
   /** Drawing on the new comment's section: on/off, tool and colour. */
-  | { type: "acfb:draw"; on: boolean; sectionId: string | null; tool: "pen" | "highlighter"; color: string };
+  | { type: "acfb:draw"; on: boolean; sectionId: string | null; tool: "pen" | "highlighter"; color: string }
+  /** Instant screenshot of a pinned spot (shown in the comment box before posting). */
+  | { type: "acfb:capture"; reqId: string; sectionId: string | null; xPct: number; yPct: number; n: number };
+
+/**
+ * Captures the pin's section as it looks right now (review pins left out, drawings kept), crops a
+ * band around the pin like the server screenshots do, and marks the pin. Runs in this frame
+ * because the design lives here; the result goes back to the review screen as a JPEG data URL.
+ */
+/**
+ * The design's web fonts as @font-face rules with the font files inlined (data: URLs): a DOM
+ * screenshot is drawn as an image, which can't download fonts itself. Only the Latin subsets.
+ * Built once per page, in the background, so captures stay instant.
+ */
+let fontCss: Promise<string> | null = null;
+function embeddedFonts(): Promise<string> {
+  fontCss ??= (async () => {
+    const links = [...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"][href*="fonts.googleapis.com"]')];
+    let css = "";
+    for (const l of links) css += await (await fetch(l.href)).text();
+    // Keep only "/* latin */" blocks (Google lists one block per subset).
+    const blocks = css.split(/(?=\/\* [a-z-]+ \*\/)/).filter((b) => b.startsWith("/* latin */"));
+    const out: string[] = [];
+    for (const b of blocks) {
+      const url = /url\((https:[^)]+)\)/.exec(b)?.[1];
+      if (!url) continue;
+      const buf = await (await fetch(url)).blob();
+      const data = await new Promise<string>((res) => {
+        const r = new FileReader();
+        r.onload = () => res(String(r.result));
+        r.readAsDataURL(buf);
+      });
+      out.push(b.replace(url, data));
+    }
+    return out.join("\n");
+  })().catch(() => "");
+  return fontCss;
+}
+
+/** First painted background colour at or above an element (sections often inherit the page's). */
+function backgroundOf(el: HTMLElement | null): string {
+  for (let e = el; e; e = e.parentElement) {
+    const bg = getComputedStyle(e).backgroundColor;
+    if (bg && bg !== "transparent" && !/rgba\([^)]*,\s*0\)$/.test(bg)) return bg;
+  }
+  return "#ffffff";
+}
+
+async function captureSpot(m: { sectionId: string | null; xPct: number; yPct: number; n: number }) {
+  const [{ domToCanvas }, cssText] = await Promise.all([import("modern-screenshot"), embeddedFonts()]);
+  const host = (m.sectionId && document.querySelector<HTMLElement>(`[data-section-id="${CSS.escape(m.sectionId)}"]`)) || document.body;
+  const rect = host.getBoundingClientRect();
+  const width = Math.round(rect.width);
+  // The review screen's hover outline / crosshair must not end up in the screenshot.
+  const root = document.documentElement;
+  const hadMode = root.classList.contains("acfb-commenting");
+  root.classList.remove("acfb-commenting");
+  let full: HTMLCanvasElement;
+  try {
+    full = await domToCanvas(host, {
+      scale: 1,
+      backgroundColor: backgroundOf(host),
+      font: cssText ? { cssText } : undefined,
+      filter: (node) => !(node instanceof Element && node.classList.contains("acfb-pin")),
+    });
+  } finally {
+    if (hadMode) root.classList.add("acfb-commenting");
+  }
+  const px = (m.xPct / 100) * full.width;
+  const py = (m.yPct / 100) * full.height;
+  // Band around the pin (whole section when it's short), like the server screenshot.
+  const band = window.innerWidth < 640 ? 640 : 560;
+  const h = Math.min(full.height, band);
+  const y0 = Math.max(0, Math.min(py - h * 0.45, full.height - h));
+  const out = document.createElement("canvas");
+  out.width = full.width;
+  out.height = Math.round(h);
+  const g = out.getContext("2d")!;
+  g.drawImage(full, 0, y0, full.width, h, 0, 0, full.width, h);
+  // The red numbered pin (same look as the server screenshot).
+  const x = px;
+  const y = py - y0;
+  g.beginPath();
+  g.arc(x, y, 22, 0, Math.PI * 2);
+  g.lineWidth = 3;
+  g.strokeStyle = "#e5484d";
+  g.stroke();
+  g.beginPath();
+  g.arc(x, y, 26, 0, Math.PI * 2);
+  g.lineWidth = 6;
+  g.strokeStyle = "rgba(229,72,77,.25)";
+  g.stroke();
+  g.save();
+  g.translate(x, y);
+  g.rotate(-Math.PI / 4);
+  g.fillStyle = "#e5484d";
+  g.beginPath();
+  g.moveTo(-15, 15);
+  g.arcTo(-15, -15, 15, -15, 15);
+  g.arcTo(15, -15, 15, 15, 15);
+  g.arcTo(15, 15, -15, 15, 15);
+  g.lineTo(-15, 15);
+  g.fill();
+  g.restore();
+  g.fillStyle = "#fff";
+  g.font = "600 14px system-ui, sans-serif";
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.fillText(String(m.n), x, y + 1);
+  return { dataUrl: out.toDataURL("image/jpeg", 0.82), width: out.width || width, height: out.height, pin: { x: Math.round(x), y: Math.round(y) } };
+}
 
 const PRIORITY_COLOR: Record<string, string> = { high: "#e5484d", medium: "#f59e0b", low: "#30a46c", none: "#2b4eff" };
 
@@ -45,6 +155,8 @@ export function PreviewBridge({ pageSlug }: { pageSlug: string }) {
     const isCommenting = () => document.documentElement.classList.contains("acfb-commenting");
     const post = (msg: unknown) => window.parent?.postMessage(msg, window.location.origin);
     post({ type: "acfb:page", slug: pageSlug });
+    // Prepare fonts for instant comment screenshots (only in the review screen, which embeds this frame).
+    if (window.parent !== window) void embeddedFonts();
 
     const style = document.createElement("style");
     style.textContent = `
@@ -232,7 +344,12 @@ export function PreviewBridge({ pageSlug }: { pageSlug: string }) {
         document.documentElement.classList.toggle("acfb-commenting", m.comment);
       } else if (m?.type === "acfb:pins") drawPins(m.pins);
       else if (m?.type === "acfb:drawings") drawDrawings(m.drawings);
-      else if (m?.type === "acfb:draw") {
+      else if (m?.type === "acfb:capture") {
+        const t0 = performance.now();
+        captureSpot(m)
+          .then((r) => post({ type: "acfb:captured", reqId: m.reqId, ...r, ms: Math.round(performance.now() - t0) }))
+          .catch((err) => post({ type: "acfb:captured", reqId: m.reqId, error: String((err as Error)?.message ?? err) }));
+      } else if (m?.type === "acfb:draw") {
         draw = { on: m.on, sectionId: m.sectionId, tool: m.tool, color: m.color };
         applyDrawMode();
       }

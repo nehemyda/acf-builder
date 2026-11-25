@@ -18,6 +18,16 @@ export const drawingSchema = z.object({
 /** New-comment extras shared by users and guests. */
 export const commentExtras = {
   attachmentIds: z.array(z.string().uuid()).max(5).optional(),
+  /** Instant screenshot taken in the reviewer's browser (uploaded like an attachment). */
+  screenshot: z
+    .object({
+      assetId: z.string().uuid(),
+      width: z.number().int().min(100).max(4000),
+      height: z.number().int().min(50).max(4000),
+      pin: z.object({ x: z.number().min(0).max(4000), y: z.number().min(0).max(4000) }),
+    })
+    .nullable()
+    .optional(),
   drawing: drawingSchema.nullable().optional(),
 };
 

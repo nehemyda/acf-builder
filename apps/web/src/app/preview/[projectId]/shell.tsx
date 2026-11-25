@@ -200,6 +200,12 @@ function composerPosition(wrap: HTMLElement, at: { x: number; y: number }, scale
   return { left, top: below <= maxTop ? below : Math.max(wrap.offsetTop + 8, y - 22 - 110) };
 }
 
+type SpotShot =
+  | null
+  | { status: "loading" }
+  | { status: "failed" }
+  | { status: "ready"; dataUrl: string; width: number; height: number; pin: { x: number; y: number } };
+
 type Stroke = CommentDrawing["strokes"][number];
 type Tool = Stroke["tool"];
 const TOOL_COLOR: Record<Tool, string> = { pen: "#e5484d", highlighter: "#facc15" };
@@ -222,6 +228,8 @@ function PinComposer({
   onClearStrokes,
   onSave,
   onCancel,
+  shot,
+  onEnlarge,
 }: {
   n: number;
   device: Device;
@@ -238,6 +246,9 @@ function PinComposer({
   onClearStrokes: () => void;
   onSave: (body: string, priority: Priority, files: CommentAttachment[]) => void;
   onCancel: () => void;
+  /** Instant screenshot of the spot (taken in the browser when the pin is placed). */
+  shot: SpotShot;
+  onEnlarge: (url: string) => void;
 }) {
   const [body, setBody] = useState("");
   const [priority, setPriority] = useState<Priority>("none");
@@ -277,6 +288,28 @@ function PinComposer({
         void addFiles(e.dataTransfer.files);
       }}
     >
+      {shot && shot.status !== "failed" && (
+        <div className="mb-1.5 overflow-hidden rounded-lg border border-border bg-background">
+          {shot.status === "ready" ? (
+            <button type="button" title="Screenshot of this spot — saved with your comment (click to enlarge)" onClick={() => onEnlarge(shot.dataUrl)} className="relative block w-full cursor-zoom-in">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={shot.dataUrl}
+                alt="Screenshot of this spot"
+                className="h-24 w-full object-cover"
+                style={{ objectPosition: `${(shot.pin.x / shot.width) * 100}% ${(shot.pin.y / shot.height) * 100}%` }}
+              />
+              <span className="absolute bottom-1 left-1 flex items-center gap-1 rounded bg-black/60 px-1.5 py-0.5 text-[10px] text-white">
+                <Camera size={10} /> Saved with your comment
+              </span>
+            </button>
+          ) : (
+            <span className="flex h-24 items-center justify-center gap-1.5 text-[11px] text-muted">
+              <Loader2 size={12} className="animate-spin" /> Taking screenshot…
+            </span>
+          )}
+        </div>
+      )}
       <div className="flex items-start gap-0.5">
         <textarea
           ref={ref}
@@ -502,6 +535,38 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
       setDrawOn(false);
     }
   }, [pending]);
+  // Instant screenshot of the new pin's spot, captured inside the design frame (bridge.tsx).
+  const [spotShot, setSpotShot] = useState<SpotShot>(null);
+  const captures = useRef(new Map<string, (r: SpotShot) => void>());
+  const capture = useCallback(
+    (place: { sectionId: string | null; xPct: number; yPct: number }, n: number) =>
+      new Promise<SpotShot>((resolve) => {
+        const reqId = Math.random().toString(36).slice(2);
+        const timer = setTimeout(() => {
+          captures.current.delete(reqId);
+          resolve({ status: "failed" });
+        }, 8000);
+        captures.current.set(reqId, (r) => {
+          clearTimeout(timer);
+          resolve(r);
+        });
+        iframeRef.current?.contentWindow?.postMessage({ type: "acfb:capture", reqId, ...place, n }, window.location.origin);
+      }),
+    [],
+  );
+  useEffect(() => {
+    if (!pending) {
+      setSpotShot(null);
+      return;
+    }
+    let alive = true;
+    setSpotShot({ status: "loading" });
+    void capture(pending, comments.length + 1).then((r) => alive && setSpotShot(r));
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pending]);
   const assetUrl = useCallback((id: string) => `/api/assets/${id}${guest ? `?k=${encodeURIComponent(guest.renderKey)}` : ""}`, [guest]);
   const upload = useCallback(
     async (f: File): Promise<CommentAttachment> => {
@@ -607,6 +672,11 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
           setAnchorPt(at);
         });
         setTab("comments");
+      } else if (m.type === "acfb:captured") {
+        const r = m as unknown as { reqId: string; dataUrl?: string; width?: number; height?: number; pin?: { x: number; y: number }; error?: string };
+        const done = captures.current.get(r.reqId);
+        captures.current.delete(r.reqId);
+        done?.(r.dataUrl && r.width && r.height && r.pin ? { status: "ready", dataUrl: r.dataUrl, width: r.width, height: r.height, pin: r.pin } : { status: "failed" });
       } else if (m.type === "acfb:stroke" && Array.isArray((m as { points?: unknown }).points)) {
         const st = m as unknown as Stroke;
         setStrokes((list) => (list.length >= 40 ? list : [...list, { tool: st.tool, color: st.color, points: st.points }]));
@@ -802,10 +872,24 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
               onUndoStroke={() => setStrokes((l) => l.slice(0, -1))}
               onClearStrokes={() => setStrokes([])}
               onCancel={() => setPending(null)}
+              shot={spotShot}
+              onEnlarge={(url) => setLightbox({ url, alt: "Screenshot of this spot" })}
               onSave={(body, priority, files) =>
                 run(
-                  () =>
-                    api.addComment({
+                  async () => {
+                    // Save the instant screenshot with the comment (re-taken if marks were drawn).
+                    let screenshot: { assetId: string; width: number; height: number; pin: { x: number; y: number } } | null = null;
+                    try {
+                      const shot = strokes.length ? await capture(pending, comments.length + 1) : spotShot;
+                      if (shot?.status === "ready") {
+                        const blob = await (await fetch(shot.dataUrl)).blob();
+                        const up = await upload(new File([blob], `comment-${comments.length + 1}-${slug}.jpg`, { type: "image/jpeg" }));
+                        screenshot = { assetId: up.assetId, width: shot.width, height: shot.height, pin: shot.pin };
+                      }
+                    } catch {
+                      /* no browser screenshot: the server takes one */
+                    }
+                    return api.addComment({
                       projectId: project.id,
                       designId: design.id,
                       pageSlug: slug,
@@ -815,7 +899,9 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
                       priority,
                       attachmentIds: files.map((f) => f.assetId),
                       drawing: strokes.length ? { sectionId: pending.sectionId, strokes } : null,
-                    }),
+                      screenshot,
+                    });
+                  },
                   () => setPending(null),
                 )
               }

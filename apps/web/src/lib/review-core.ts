@@ -65,6 +65,8 @@ export interface CommentData {
   /** Asset ids uploaded through /api/comment-files by this same person. */
   attachmentIds?: string[];
   drawing?: CommentDrawing | null;
+  /** Instant screenshot from the reviewer's browser; without it the worker takes one. */
+  screenshot?: { assetId: string; width: number; height: number; pin: { x: number; y: number } } | null;
 }
 
 /** May this person comment right now? (Shared by comments and file uploads.) */
@@ -91,19 +93,27 @@ async function ownAttachments(a: Actor, p: Project, ids: string[]): Promise<Comm
 export async function addCommentAs(a: Actor, p: Project, data: CommentData): Promise<Result> {
   const allowed = canCommentNow(a, p);
   if (!allowed.ok) return allowed;
-  const { attachmentIds, drawing, ...rest } = data;
+  const { attachmentIds, drawing, screenshot, ...rest } = data;
   const attachments = await ownAttachments(a, p, attachmentIds ?? []);
   if ("error" in attachments) return { ok: false, error: attachments.error };
+  // The browser's screenshot is only used if it's this person's own image upload.
+  const shotFile = screenshot ? await ownAttachments(a, p, [screenshot.assetId]) : [];
+  const shot =
+    screenshot && !("error" in shotFile) && shotFile[0]?.mime.startsWith("image/") && data.anchor
+      ? { assetId: screenshot.assetId, width: screenshot.width, height: screenshot.height, pin: screenshot.pin, anchor: data.anchor, takenAt: new Date().toISOString() }
+      : null;
   const [row] = await db.insert(designComments).values({
     ...rest,
     priority: data.priority ?? "none",
     attachments,
     drawing: drawing && drawing.strokes.length ? drawing : null,
+    screenshot: shot,
     projectId: p.id,
     ...commentAuthor(a),
     round: p.revisionRound,
   }).returning({ id: designComments.id });
-  if (row && data.anchor) void shootLater(row.id);
+  // No (usable) browser screenshot: the worker takes one.
+  if (row && data.anchor && !shot) void shootLater(row.id);
   return { ok: true };
 }
 
