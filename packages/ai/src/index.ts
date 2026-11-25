@@ -12,3 +12,11 @@ export {
   type RevisionNote,
 } from "./gemini";
 export { planAgentEdit, executeAgentPlan, diffSpecs, changedPages, AGENT_OPS, type AgentOp, type AgentPlan, type SpecChange } from "./agent";
+export { EXEMPLARS, pickExemplars, type Exemplar } from "./engine/exemplars";
+export { normalizeComposed } from "./engine/normalize";
+export { generateDesignV2, type V2Options, type V2Result } from "./engine/generate";
+export { dealDirection, describeCards, type Cards } from "./engine/direction";
+export { knowledge, knowledgeVersion } from "./engine/knowledge";
+export { critiqueSection, judgePair, passes, weakest, DIMENSIONS, type Critique, type CheckResult, type SectionShots } from "./engine/critic";
+export { reviseComposed } from "./engine/revise";
+export { Session } from "./gemini";

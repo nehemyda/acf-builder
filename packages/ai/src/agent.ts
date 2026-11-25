@@ -21,7 +21,8 @@ import {
   type PageSectionT,
   type SpecIssue,
 } from "@acfb/design-spec";
-import { Session, SYSTEM, type AiUsageTotals } from "./gemini";
+import { reviseTokens, Session, SYSTEM, type AiUsageTotals } from "./gemini";
+import { reviseComposed } from "./engine/revise";
 import type { DesignInput } from "./input";
 
 export const AGENT_OPS = ["edit_section", "add_section", "remove_section", "update_tokens", "update_header", "update_footer", "fill_stock_photos"] as const;
@@ -127,6 +128,12 @@ export async function executeAgentPlan(
   const ai = new Session();
   let next: DesignSpec = JSON.parse(JSON.stringify(spec));
   const photos = JSON.stringify(input.photos.map((p) => ({ assetId: p.assetId, tag: p.tag })));
+  const composedCtx = (pageTitle: string) => ({
+    pageTitle,
+    photos: input.photos.map((p) => `${p.assetId} (${p.tag ?? "other"}: ${p.name})`),
+    photoIds: new Set(input.photos.map((p) => p.assetId)),
+    links: next.pages.map((p) => (p.slug === "home" ? "/" : `/${p.slug}`)),
+  });
   const done: AgentOp[] = [];
   /**
    * Gemini sometimes garbles a bare "/" link it wasn't asked to touch ("界", "SLASH").
@@ -161,12 +168,31 @@ export async function executeAgentPlan(
         const idx = page?.sections.findIndex((s) => s.id === op.sectionId) ?? -1;
         if (!page || idx < 0) throw new Error("Section not found");
         const s = page.sections[idx]!;
+        if (s.type === "composed") {
+          const rc = await reviseComposed(ai, next, s.fields, s.background, [op.instruction ?? ""], composedCtx(page.title));
+          if (!rc.fields) throw new Error(rc.problems.join("; ").slice(0, 180) || "Could not edit this section");
+          page.sections[idx] = { ...s, fields: { ...rc.fields, nodes: rc.fields.nodes.map((n) => {
+            const old = s.fields.nodes.find((o) => o.id === n.id);
+            return old && old.url && n.url && !validLink(n.url) && validLink(old.url) ? { ...n, url: old.url } : n;
+          }) } } as PageSectionT;
+        } else {
         const out = await ai.object(
           z.object({ variant: z.enum(SECTION_VARIANTS[s.type]), background: z.enum(BACKGROUNDS), fields: SECTION_FIELDS[s.type] }),
           SYSTEM,
           `Edit this "${s.type}" section on the "${page.title}" page. Do exactly this, keep everything else the same:\n${op.instruction}\n\nCurrent: ${JSON.stringify({ variant: s.variant, background: s.background, fields: s.fields })}\nClient photos: ${photos}`,
         );
         page.sections[idx] = { ...s, variant: out.variant, background: out.background, fields: keepGoodLinks(s.fields, out.fields) } as PageSectionT;
+        }
+      } else if (op.op === "add_section" && op.sectionType === "composed") {
+        if (!page) throw new Error("Page not found");
+        const seed = { name: "New section", role: "other" as const, container: "contained" as const, pad: "lg" as const, nodes: [{ id: "n1", parent: null, type: "heading" as const, text: "New section", size: "h2" as const }] };
+        const neighbours = page.sections.map((x) => `${x.type}/${x.background}`).join(", ");
+        const rc = await reviseComposed(ai, next, seed, "background", [`Design a NEW section from scratch: ${op.instruction}. Other sections on the page: ${neighbours} — keep the rhythm. Facts available: ${JSON.stringify({ business: input.business, services: input.services, testimonials: input.testimonials }).slice(0, 2500)}`], composedCtx(page.title));
+        if (!rc.fields) throw new Error(rc.problems.join("; ").slice(0, 180) || "Could not design the section");
+        const section = { id: `sec_composed_${randomUUID().slice(0, 6)}`, type: "composed", variant: "custom", background: "background", fields: rc.fields } as PageSectionT;
+        const after = op.afterSectionId ? page.sections.findIndex((x) => x.id === op.afterSectionId) : -1;
+        page.sections.splice(after >= 0 ? after + 1 : page.sections.length, 0, section);
+        r.note = `Added ${section.id}`;
       } else if (op.op === "add_section") {
         const type = op.sectionType as PageSectionT["type"] | undefined;
         if (!page || !type || !(PAGE_SECTION_TYPES as string[]).includes(type)) throw new Error("Page or section type missing");
@@ -186,7 +212,7 @@ export async function executeAgentPlan(
         page.sections = page.sections.filter((s) => s.id !== op.sectionId);
         if (page.sections.length === before) throw new Error("Section not found");
       } else if (op.op === "update_tokens") {
-        next.tokens = await ai.object(Tokens, SYSTEM, `Update the site design tokens: ${op.instruction}\nChange only what is asked. Current: ${JSON.stringify(next.tokens)}`);
+        next.tokens = await reviseTokens(ai, next.tokens, [op.instruction ?? ""]);
       } else if (op.op === "fill_stock_photos") {
         if (!fillPhotos) throw new Error("Stock photos are not available here");
         r.note = await fillPhotos(next);

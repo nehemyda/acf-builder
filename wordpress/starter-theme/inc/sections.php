@@ -22,7 +22,7 @@ function acfb_values($rows): array {
 function acfb_section_header(array $s, string $current_url = ''): void {
     $bg = $s['background'] ?? 'background';
     $variant = $s['variant'] ?? 'logo-left-cta';
-    $overlay = $variant === 'transparent-over-hero';
+    $overlay = $variant === 'transparent-over-hero' && !empty($s['_allow_overlay']);
     $centered = $variant === 'centered';
     $logo_id = $s['logo'] ?? 0;
     $logo = $logo_id
@@ -531,7 +531,7 @@ function acfb_section_footer(array $s): void {
     $bg = $s['background'] ?? 'dark';
     $simple = ($s['variant'] ?? '') === 'simple';
     $name = get_bloginfo('name'); ?>
-    <footer data-section-id="<?= esc_attr($s['section_id'] ?? 'sec_footer') ?>" data-section-type="footer" class="<?= esc_attr(acfb_cx('py-14', $bg === 'dark' ? 'bg-(--c-text) text-(--c-bg)' : ($bg === 'primary' ? 'bg-(--c-primary) text-(--c-on-primary)' : 'border-t border-(--c-border) bg-(--c-surface) text-(--c-text)'))) ?>">
+    <footer data-section-id="<?= esc_attr($s['section_id'] ?? 'sec_footer') ?>" data-section-type="footer" class="<?= esc_attr(acfb_cx('py-14', $bg === 'dark' ? 'bg-(--c-dark) text-(--c-on-dark)' : ($bg === 'primary' ? 'bg-(--c-primary) text-(--c-on-primary)' : 'border-t border-(--c-border) bg-(--c-surface) text-(--c-text)'))) ?>">
       <div class="<?= esc_attr(acfb_container_class()) ?>">
         <?php if (!$simple) : ?>
           <div class="grid gap-10 md:grid-cols-[2fr_repeat(3,1fr)]">

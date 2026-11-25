@@ -4,41 +4,17 @@
  */
 import { z } from "zod";
 
-/* ---------- Shared building blocks ---------- */
-
-export const ICONS = [
-  "check", "star", "heart", "shield-check", "clock", "phone", "map-pin", "calendar", "smile", "sparkles",
-  "award", "users", "briefcase", "scale", "gavel", "utensils", "chef-hat", "wine", "leaf", "flame",
-  "thumbs-up", "zap", "baby", "home", "credit-card", "badge-check", "handshake", "building", "graduation-cap",
-  "message-circle", "camera", "coffee", "activity", "syringe", "stethoscope", "globe", "lock", "truck", "gift", "target",
-] as const;
-export type IconName = (typeof ICONS)[number];
-
-/** Curated Google Fonts (docs/04 §5 rule 5). */
-export const FONTS = [
-  "Inter", "Poppins", "Montserrat", "DM Sans", "Manrope", "Plus Jakarta Sans", "Outfit", "Work Sans", "Nunito", "Raleway",
-  "Playfair Display", "Lora", "Merriweather", "Source Serif 4", "Libre Baskerville", "Cormorant Garamond",
-] as const;
-
-export const BACKGROUNDS = ["background", "surface", "primary", "dark"] as const;
-
-const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/, "6-digit hex color");
-
-export const Cta = z.object({
-  label: z.string().min(1).max(30),
-  url: z.string().min(1).max(300),
-});
-export type Cta = z.infer<typeof Cta>;
-
-/** Uploaded asset, or a stock-photo search query resolved later. */
-export const ImageRef = z.object({
-  assetId: z.string().optional(),
-  query: z.string().max(80).optional(),
-  alt: z.string().max(140),
-});
-export type ImageRef = z.infer<typeof ImageRef>;
+export * from "./schema-base";
+import { BACKGROUNDS, Cta, ICONS, ImageRef, hex } from "./schema-base";
+import { FONTS } from "./fonts";
+import { ComposedFields } from "./composed";
+export { FONTS };
 
 const text = (max: number) => z.string().max(max);
+
+/** knowledge/04-imagery.md and 05-motion.md */
+export const MASK_FAMILIES = ["arch", "pill", "soft", "corner", "circle", "sharp", "cut"] as const;
+export const MOTION_PERSONALITIES = ["calm", "crisp", "editorial", "energetic"] as const;
 
 /* ---------- Tokens ---------- */
 
@@ -53,6 +29,11 @@ export const Tokens = z.object({
     text: hex,
     textMuted: hex,
     border: hex,
+    /** v2: deep brand-tinted anchor surface + its text (knowledge/03-color.md). Falls back to text/background. */
+    dark: hex.optional(),
+    onDark: hex.optional(),
+    /** Computed by the validator: primary adjusted to read on `dark`. */
+    accentOnDark: hex.optional(),
   }),
   fonts: z.object({ heading: z.enum(FONTS), body: z.enum(FONTS) }),
   radius: z.enum(["none", "sm", "md", "lg", "full"]),
@@ -60,6 +41,11 @@ export const Tokens = z.object({
   buttonStyle: z.enum(["solid", "outline", "pill"]),
   imageStyle: z.enum(["square", "rounded", "soft-shadow"]),
   mood: z.array(z.string().max(20)).max(5),
+  /** v2 */
+  displayWeight: z.enum(["300", "400", "500", "600", "700", "800"]).optional(),
+  displayCase: z.enum(["none", "upper"]).optional(),
+  mask: z.enum(MASK_FAMILIES).optional(),
+  motion: z.enum(MOTION_PERSONALITIES).optional(),
 });
 export type Tokens = z.infer<typeof Tokens>;
 
@@ -198,6 +184,7 @@ export const SECTION_FIELDS = {
     showForm: z.boolean(),
     bookingUrl: text(300).optional(),
   }),
+  composed: ComposedFields,
   footer: z.object({
     about: text(200).optional(),
     columns: z
@@ -231,6 +218,7 @@ export const SECTION_VARIANTS = {
   faq: ["accordion", "two-column"],
   cta_banner: ["solid", "image-bg"],
   contact: ["form-map", "info-cards"],
+  composed: ["custom"],
   footer: ["columns", "simple"],
 } as const satisfies Record<SectionType, readonly [string, ...string[]]>;
 
@@ -249,6 +237,7 @@ export const SECTION_LABELS: Record<SectionType, string> = {
   faq: "FAQ",
   cta_banner: "Call to action",
   contact: "Contact",
+  composed: "Designed section",
   footer: "Footer",
 };
 
@@ -283,8 +272,36 @@ export const Page = z.object({
 });
 export type Page = Omit<z.infer<typeof Page>, "sections"> & { sections: PageSectionT[] };
 
+/**
+ * v2: the dealt design direction (knowledge/09-direction-deck.md) and the AI's art direction.
+ * Stored so the org's history can avoid repeating combinations.
+ */
+export const Direction = z.object({
+  cards: z.object({
+    hero: z.string().max(30),
+    palette: z.string().max(30),
+    type: z.string().max(30),
+    mask: z.enum(MASK_FAMILIES),
+    motif: z.string().max(30),
+    density: z.enum(["airy", "balanced", "compact"]),
+    motion: z.enum(MOTION_PERSONALITIES),
+    layout: z.string().max(30),
+  }),
+  concept: z.string().max(80),
+  subject: z.string().max(600),
+  signature: z.string().max(300),
+  typeRationale: z.string().max(300),
+  paletteRationale: z.string().max(300),
+  rhythm: z.string().max(400),
+  brokenConvention: z.string().max(300),
+  knowledgeVersion: z.string().max(20),
+  seed: z.number().int(),
+});
+export type Direction = z.infer<typeof Direction>;
+
 export const DesignSpec = z.object({
-  specVersion: z.literal("1.0"),
+  specVersion: z.enum(["1.0", "2.0"]),
+  direction: Direction.optional(),
   site: z.object({
     name: z.string().min(1).max(80),
     industry: z.string(),

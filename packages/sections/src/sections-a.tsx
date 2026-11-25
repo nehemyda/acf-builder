@@ -11,10 +11,12 @@ export function Header({
   pages,
   currentSlug,
   logoUrl,
-}: Props<"header"> & { pages: { slug: string; title: string }[]; currentSlug: string; logoUrl?: string }) {
+  allowOverlay = true,
+}: Props<"header"> & { pages: { slug: string; title: string }[]; currentSlug: string; logoUrl?: string; allowOverlay?: boolean }) {
   const f = s.fields;
   const bg = s.background as Bg;
-  const overlay = s.variant === "transparent-over-hero";
+  // A transparent header needs a dark/photo top section; otherwise white text would vanish (same rule in PHP).
+  const overlay = s.variant === "transparent-over-hero" && allowOverlay;
   const logo = logoUrl ? (
     // eslint-disable-next-line @next/next/no-img-element
     <img src={logoUrl} alt={f.logoText} className="h-10 w-auto max-w-[180px] object-contain" />

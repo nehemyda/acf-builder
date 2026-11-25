@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import {
+  ArrowRight, ArrowUpRight, BookOpen, Car, Dumbbell, Flower, Glasses, Music, PawPrint, Quote, Ruler, Scissors, Sun, Wrench,
   Activity, Award, Baby, BadgeCheck, Briefcase, Building, Calendar, Camera, Check, ChefHat, Clock, Coffee, CreditCard,
   Flame, Gavel, Gift, Globe, GraduationCap, Handshake, Heart, Home, ImageIcon, Leaf, Lock, MapPin, MessageCircle, Phone,
   Scale, ShieldCheck, Smile, Sparkles, Star, Stethoscope, Syringe, Target, ThumbsUp, Truck, Users, Utensils, Wine, Zap,
@@ -24,7 +25,9 @@ const ICON_MAP: Record<IconName, LucideIcon> = {
   zap: Zap, baby: Baby, home: Home, "credit-card": CreditCard, "badge-check": BadgeCheck, handshake: Handshake,
   building: Building, "graduation-cap": GraduationCap, "message-circle": MessageCircle, camera: Camera, coffee: Coffee,
   activity: Activity, syringe: Syringe, stethoscope: Stethoscope, globe: Globe, lock: Lock, truck: Truck, gift: Gift,
-  target: Target,
+  target: Target, "arrow-right": ArrowRight, "arrow-up-right": ArrowUpRight, quote: Quote, sun: Sun, dumbbell: Dumbbell,
+  scissors: Scissors, wrench: Wrench, "paw-print": PawPrint, music: Music, "book-open": BookOpen, car: Car, ruler: Ruler,
+  flower: Flower, glasses: Glasses,
 };
 
 export function Icon({ name, size = 22, className }: { name?: IconName; size?: number; className?: string }) {
@@ -38,7 +41,7 @@ const BG: Record<Bg, string> = {
   background: "bg-(--c-bg) text-(--c-text)",
   surface: "bg-(--c-surface) text-(--c-text)",
   primary: "bg-(--c-primary) text-(--c-on-primary)",
-  dark: "bg-(--c-text) text-(--c-bg)",
+  dark: "bg-(--c-dark) text-(--c-on-dark)",
 };
 /**
  * Muted text that still meets WCAG AA. On the primary color, text stays full

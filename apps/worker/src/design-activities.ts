@@ -6,7 +6,9 @@ import { chromium } from "playwright";
 import {
   aiConfigured,
   buildDesignInput,
+  generateDesignV2,
   generateDesignWithAI,
+  type Cards,
   reviseDesignWithAI,
   selfReviewWithAI,
   starterDesign,
@@ -91,6 +93,18 @@ export async function createDesignVersion(input: CreateDesignInput): Promise<Cre
         .update(designComments)
         .set({ resolvedAt: new Date(), resolvedInDesignId: row.id })
         .where(and(eq(designComments.designId, prev.id), isNull(designComments.resolvedAt)));
+    } else if (useAi && process.env.DESIGN_ENGINE !== "v1") {
+      // Design Engine v2: Gemini designs the layouts (docs/08). History keeps clients' sites different.
+      const res = await generateDesignV2(brief, {
+        instructions: input.instructions,
+        onlyPage: input.onlyPage,
+        base: prev?.spec ?? undefined,
+        history: await recentDirections(project.organizationId),
+        stock: Boolean(process.env.PEXELS_API_KEY || process.env.UNSPLASH_ACCESS_KEY),
+      });
+      spec = res.spec;
+      issues = res.issues;
+      usage = toUsage(res.usage);
     } else if (useAi) {
       const res = await generateDesignWithAI(brief, { instructions: input.instructions, onlyPage: input.onlyPage, base: prev?.spec ?? undefined });
       spec = res.spec;
@@ -129,6 +143,28 @@ export async function createDesignVersion(input: CreateDesignInput): Promise<Cre
   }
 }
 
+/** The organisation's latest design directions (newest first), so the deck avoids repeats. */
+async function recentDirections(organizationId: string): Promise<Cards[]> {
+  const rows = await db
+    .select({ spec: designs.spec })
+    .from(designs)
+    .innerJoin(projects, eq(projects.id, designs.projectId))
+    .where(eq(projects.organizationId, organizationId))
+    .orderBy(desc(designs.createdAt))
+    .limit(30);
+  const seen = new Set<string>();
+  const out: Cards[] = [];
+  for (const r of rows) {
+    const d = r.spec?.direction;
+    if (!d) continue;
+    const key = JSON.stringify(d.cards);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(d.cards);
+  }
+  return out.slice(0, 5);
+}
+
 /** Renders every page at 1440 / 768 / 375 and stores full-page PNGs. */
 export async function screenshotDesign({ designId }: { designId: string }): Promise<Record<string, Record<string, string>>> {
   const d = await db.query.designs.findFirst({ where: eq(designs.id, designId) });
@@ -165,6 +201,11 @@ export async function selfReviewDesign({ designId, loop }: { designId: string; l
   if (!aiConfigured()) return { changed: false, skipped: "Gemini not configured" };
   const d = await db.query.designs.findFirst({ where: eq(designs.id, designId) });
   if (!d?.spec || !d.screenshots) return { changed: false, skipped: "No screenshots" };
+  // v2 designs: per-section visual critique with keep-best (design-critic.ts).
+  if (d.spec.specVersion === "2.0") {
+    const { critiqueDesignV2 } = await import("./design-critic");
+    return critiqueDesignV2({ designId, loop });
+  }
   const sub = await db.query.formSubmissions.findFirst({
     where: and(eq(formSubmissions.projectId, d.projectId), eq(formSubmissions.isDraft, false)),
     orderBy: desc(formSubmissions.version),

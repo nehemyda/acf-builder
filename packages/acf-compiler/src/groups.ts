@@ -4,7 +4,46 @@
  *  - "Theme options": design tokens, header, footer
  */
 import { BACKGROUNDS, PAGE_SECTION_TYPES, SECTION_FIELDS, SECTION_LABELS, SECTION_VARIANTS, Tokens, type SectionType } from "@acfb/design-spec";
+import { CONTAINER_KINDS, SECTION_ROLES, SPACE } from "@acfb/design-spec";
 import { fieldsFor, human, toJson, type AcfField } from "./fields";
+
+const hidden = { width: "", class: "acfb-hidden", id: "" };
+const choices = (xs: readonly string[]) => Object.fromEntries(xs.map((v) => [v, human(v)]));
+
+/**
+ * Designed (composed) sections: the layout is stored as JSON (edited only by the AI agent),
+ * and every piece of text, link and photo is an editable "content" row keyed by node id.
+ */
+export function composedFields(prefix: string): AcfField[] {
+  const c = `${prefix}_content`;
+  return [
+    { key: `${prefix}_name`, label: "Section name", name: "name", type: "text", wrapper: { width: "50", class: "", id: "" } },
+    { key: `${prefix}_role`, label: "Role", name: "role", type: "select", choices: choices(SECTION_ROLES), wrapper: hidden },
+    { key: `${prefix}_container`, label: "Width", name: "container", type: "select", choices: choices(CONTAINER_KINDS), wrapper: hidden },
+    { key: `${prefix}_pad`, label: "Padding", name: "pad", type: "select", choices: choices(SPACE), wrapper: hidden },
+    { key: `${prefix}_nodes_json`, label: "Layout (managed by ACF Builder)", name: "nodes_json", type: "textarea", wrapper: hidden, instructions: "Layout structure — changed only through the ACF Builder design agent." },
+    {
+      key: c,
+      label: "Content",
+      name: "content",
+      type: "repeater",
+      layout: "block",
+      min: 0,
+      max: 0,
+      button_label: "Add",
+      instructions: "Edit the words, links and photos of this designed section. The layout stays as approved.",
+      sub_fields: [
+        { key: `${c}_node`, label: "Node", name: "node", type: "text", wrapper: hidden },
+        { key: `${c}_kind`, label: "Element", name: "kind", type: "text", readonly: 1, wrapper: { width: "20", class: "", id: "" } },
+        { key: `${c}_text`, label: "Text", name: "text", type: "textarea", rows: 2, new_lines: "", wrapper: { width: "80", class: "", id: "" } },
+        { key: `${c}_items`, label: "Items (one per line)", name: "items", type: "textarea", rows: 3, new_lines: "", conditional_logic: 0 },
+        { key: `${c}_url`, label: "Link", name: "url", type: "text", instructions: "Page like /contact, or a full URL, tel: or mailto: link." },
+        { key: `${c}_image`, label: "Photo", name: "image", type: "image", return_format: "id", preview_size: "medium", library: "all" },
+        { key: `${c}_image_query`, label: "Photo — placeholder text", name: "image_query", type: "text" },
+      ],
+    },
+  ];
+}
 
 const MODIFIED = 1764000000; // stable timestamp so regenerated JSON doesn't churn
 
@@ -25,7 +64,7 @@ export function pageSectionsGroup() {
       name: type,
       label: SECTION_LABELS[type],
       display: "block",
-      sub_fields: [...sectionMetaFields(type, prefix), ...fieldsFor(toJson(SECTION_FIELDS[type]), prefix)],
+      sub_fields: [...sectionMetaFields(type, prefix), ...(type === "composed" ? composedFields(prefix) : fieldsFor(toJson(SECTION_FIELDS[type]), prefix))],
       min: "",
       max: "",
     };

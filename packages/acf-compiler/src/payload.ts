@@ -2,7 +2,28 @@
  * Approved Design Spec → import payload for the theme's tools/import.php
  * (ACF values by field name; images as attachment IDs).
  */
-import { SECTION_FIELDS, Tokens, type DesignSpec } from "@acfb/design-spec";
+import { SECTION_FIELDS, Tokens, type ComposedFields, type DesignSpec } from "@acfb/design-spec";
+
+const KIND_LABEL: Record<string, string> = {
+  heading: "Heading", text: "Text", label: "Label", button: "Button", image: "Photo", badge: "Badge", quote: "Review",
+  list: "List", marquee: "Scrolling text", watermark: "Background word", rating: "Rating",
+};
+
+/** Composed section → ACF row: structure JSON + one editable content row per text/link/photo node. */
+export function composedRow(f: ComposedFields, media: MediaMap) {
+  const content = f.nodes
+    .filter((n) => n.text !== undefined || n.items?.length || n.url || n.image)
+    .map((n) => ({
+      node: n.id,
+      kind: KIND_LABEL[n.type] ?? n.type,
+      text: n.text ?? "",
+      items: (n.items ?? []).join("\n"),
+      url: n.url ?? "",
+      image: n.image?.assetId && media[n.image.assetId] ? media[n.image.assetId] : "",
+      image_query: n.image ? n.image.query ?? n.image.alt ?? "" : "",
+    }));
+  return { name: f.name, role: f.role, container: f.container, pad: f.pad, nodes_json: JSON.stringify(f.nodes), content };
+}
 import { snake, toAcf, toJson, type MediaMap } from "./fields";
 
 export interface ImportPayload {
@@ -69,7 +90,7 @@ export function specToPayload(spec: DesignSpec, media: MediaMap): ImportPayload 
       rows: p.sections.map((s) => ({
         acf_fc_layout: s.type,
         ...meta(s),
-        ...(toAcf(s.fields, toJson(SECTION_FIELDS[s.type]), media) as object),
+        ...(s.type === "composed" ? composedRow(s.fields, media) : (toAcf(s.fields, toJson(SECTION_FIELDS[s.type]), media) as object)),
       })),
     })),
   };

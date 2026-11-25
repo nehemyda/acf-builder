@@ -8,10 +8,13 @@
   },
   "scripts": {
     "theme:build": "tsx src/build-theme.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "parity:composed": "tsx scripts/composed-parity.ts"
   },
   "dependencies": {
+    "@acfb/ai": "workspace:^",
     "@acfb/design-spec": "workspace:^",
+    "@acfb/sections": "workspace:^",
     "@tailwindcss/cli": "^4.3.5",
     "lucide-react": "^1.79.0",
     "react": "19.3.0",

@@ -3,7 +3,7 @@
  * FICTIONAL restaurant — end to end through the real pipeline and stops at
  * "Ready for launch". Safe to re-run: skips if the project exists.
  *
- * Run (with pnpm infra:up, pnpm temporal and pnpm dev running): pnpm demo:seed
+ * Run (with pnpm infra:up, pnpm temporal and pnpm dev running): pnpm demo:seed [goldenfork|harborpine]
  * Takes ~8–12 minutes (AI design, WordPress build, QA).
  */
 import { Client, Connection } from "@temporalio/client";
@@ -12,9 +12,9 @@ import { projectWorkflowId, TASK_QUEUE, type ProjectStatus, type TransitionReque
 import { approvals, clients, db, designs, eq, formSubmissions, memberships, organizations, pool, projects, user, writeAudit, and } from "@acfb/db";
 import { createUserWithPassword } from "../src/lib/users";
 
-const CLIENT = { business: "Golden Fork Trattoria", contact: "Giulia Romano (demo)", email: "goldenfork@acfb.localhost", password: "Demo-Golden-2026" };
+const GOLDEN_FORK_CLIENT = { business: "Golden Fork Trattoria", contact: "Giulia Romano (demo)", email: "goldenfork@acfb.localhost", password: "Demo-Golden-2026", industry: "restaurant" };
 
-const ANSWERS: Answers = {
+const GOLDEN_FORK: Answers = {
   "business.name": "Golden Fork Trattoria",
   "business.industry": "restaurant",
   "business.tagline": { value: "Handmade pasta, wood-fired evenings", aiWrite: false },
@@ -76,6 +76,70 @@ const ANSWERS: Answers = {
   "extras.social": [{ platform: "instagram", url: "https://instagram.com/" }],
 };
 
+/** A second FICTIONAL client in another industry (Design Engine v2 variety test). */
+const HARBOR_PINE_CLIENT = { business: "Harbor & Pine Legal", contact: "Elena Marsh (demo)", email: "harborpine@acfb.localhost", password: "Demo-Harbor-2026", industry: "law" };
+
+const HARBOR_PINE: Answers = {
+  "business.name": "Harbor & Pine Legal",
+  "business.industry": "law",
+  "business.tagline": { value: "", aiWrite: true },
+  "business.about": {
+    value:
+      "A small Portland, Maine law practice founded in 2009 by two attorneys who grew up on the waterfront. We handle family law and estate planning for working families, fishermen and small-business owners. Plain answers, flat-fee options, and evening appointments for people who can't leave work.",
+    aiWrite: false,
+  },
+  "business.founded": 2009,
+  "business.phone": "(207) 555-0142",
+  "business.email": "office@harborpine.test",
+  "business.address": "48 Commercial St, Suite 3\nPortland, ME 04101",
+  "business.hours": {
+    mon: { open: "09:00", close: "19:00" },
+    tue: { open: "09:00", close: "19:00" },
+    wed: { open: "09:00", close: "19:00" },
+    thu: { open: "09:00", close: "19:00" },
+    fri: { open: "09:00", close: "16:00" },
+    sat: { closed: true },
+    sun: { closed: true },
+  },
+  "business.serviceArea": "Greater Portland & the islands",
+  "brand.colors": ["#1f4e5a"],
+  "brand.style": ["classic", "minimal"],
+  "goals.main": "contact_form_leads",
+  "goals.audience": { value: "Families and small-business owners in Greater Portland facing a divorce, custody question or planning a will.", aiWrite: false },
+  "goals.usps": ["Flat-fee options for wills and uncontested divorces", "Evening appointments until 7pm", "Two attorneys, one direct phone line", "Serving Portland since 2009"],
+  "pages.selected": ["home", "practice-areas", "attorneys", "about", "contact"],
+  "content.testimonials": [
+    { quote: "Elena explained every step of our custody agreement in plain English. I never felt rushed.", name: "M. Doucette", source: "Google", rating: 5 },
+    { quote: "Flat fee, clear timeline, done in three weeks. Exactly what our family needed for our wills.", name: "R. & J. Pelletier", source: "Google", rating: 5 },
+  ],
+  "content.faqs": [
+    { question: "Do you offer a free first consultation?", answer: "Yes — a free 30-minute consultation by phone or in our office." },
+    { question: "Which flat-fee services do you offer?", answer: "Simple wills, powers of attorney and uncontested divorces. We quote the fee before we start." },
+    { question: "Can I meet after work?", answer: "Yes. We hold appointments until 7pm Monday to Thursday." },
+  ],
+  "law.practiceAreas": [
+    { name: "Family law", description: { value: "", aiWrite: true } },
+    { name: "Divorce & separation", description: { value: "", aiWrite: true } },
+    { name: "Child custody", description: { value: "", aiWrite: true } },
+    { name: "Wills & estate planning", description: { value: "", aiWrite: true } },
+  ],
+  "law.attorneys": [
+    { name: "Elena Marsh", title: "Founding attorney", bar: "Maine, 2008", education: "University of Maine School of Law" },
+    { name: "David Okafor", title: "Attorney", bar: "Maine, 2014; Massachusetts, 2015", education: "Boston University School of Law" },
+  ],
+  "law.freeConsult": true,
+  "law.languages": ["English", "French"],
+};
+
+const CLIENTS = {
+  goldenfork: { client: GOLDEN_FORK_CLIENT, answers: GOLDEN_FORK },
+  harborpine: { client: HARBOR_PINE_CLIENT, answers: HARBOR_PINE },
+} as const;
+const which = (process.argv[2] ?? "goldenfork") as keyof typeof CLIENTS;
+if (!(which in CLIENTS)) throw new Error(`Unknown demo client "${which}" (${Object.keys(CLIENTS).join(", ")})`);
+const CLIENT = CLIENTS[which].client;
+const ANSWERS: Answers = CLIENTS[which].answers;
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const log = (m: string) => console.log(`[${new Date().toLocaleTimeString()}] ${m}`);
 
@@ -103,10 +167,10 @@ async function main() {
   const connection = await Connection.connect({ address: process.env.TEMPORAL_ADDRESS ?? "localhost:7233" });
   const temporal = new Client({ connection });
   if (!p) {
-    const template = buildFormTemplate("restaurant");
+    const template = buildFormTemplate(CLIENT.industry);
     const { score, missingRequired } = computeCompleteness(template, ANSWERS);
     if (missingRequired.length) throw new Error(`Demo answers miss required fields: ${missingRequired.map((m) => m.fieldId).join(", ")}`);
-    [p] = await db.insert(projects).values({ organizationId: org.id, clientId: client!.id, name: CLIENT.business, industry: "restaurant", status: "draft" }).returning();
+    [p] = await db.insert(projects).values({ organizationId: org.id, clientId: client!.id, name: CLIENT.business, industry: CLIENT.industry, status: "draft" }).returning();
     await db.insert(formSubmissions).values({ projectId: p!.id, version: 0, templateVersion: template.version, data: ANSWERS, completeness: score, isDraft: true });
     await db.insert(formSubmissions).values({ projectId: p!.id, version: 1, templateVersion: template.version, data: ANSWERS, completeness: score, isDraft: false, submittedBy: clientUser!.id, submittedAt: new Date() });
     await writeAudit(db, { organizationId: org.id, actorType: "system", actorId: null, action: "project.created", entityType: "project", entityId: p!.id, after: { name: CLIENT.business }, meta: { source: "demo-seed" } });

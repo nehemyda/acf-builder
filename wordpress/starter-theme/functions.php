@@ -11,6 +11,7 @@ define('ACFB_THEME_VERSION', '1.0.0');
 
 require_once __DIR__ . '/inc/helpers.php';
 require_once __DIR__ . '/inc/sections.php';
+require_once __DIR__ . '/inc/composed.php';
 
 /* ---------- Setup ---------- */
 
@@ -53,11 +54,11 @@ add_action('admin_notices', function () {
 
 add_action('wp_enqueue_scripts', function () {
     $t = acfb_tokens();
-    $fonts = array_unique([$t['fonts']['heading'], $t['fonts']['body']]);
-    $q = implode('&', array_map(fn ($f) => 'family=' . str_replace('%20', '+', rawurlencode($f)) . ':wght@400;500;600;700', $fonts));
-    wp_enqueue_style('acfb-fonts', 'https://fonts.googleapis.com/css2?' . $q . '&display=swap', [], null);
+    wp_enqueue_style('acfb-fonts', acfb_google_fonts_url([$t['fonts']['heading'], $t['fonts']['body']]), [], null);
     $css = get_template_directory() . '/assets/theme.css';
     wp_enqueue_style('acfb-theme', get_template_directory_uri() . '/assets/theme.css', [], file_exists($css) ? filemtime($css) : ACFB_THEME_VERSION);
+    $motion = get_template_directory() . '/assets/motion.js';
+    if (file_exists($motion)) wp_enqueue_script('acfb-motion', get_template_directory_uri() . '/assets/motion.js', [], filemtime($motion), ['in_footer' => true, 'strategy' => 'defer']);
 
     // Keep output identical to the preview: no block-library / global styles.
     wp_dequeue_style('wp-block-library');
@@ -68,6 +69,9 @@ add_action('wp_enqueue_scripts', function () {
 
 add_action('wp_head', function () {
     echo '<style id="acfb-tokens">:root{' . acfb_css_vars() . '}</style>' . "\n";
+    // Motion: hide-before-reveal only when JS + motion are allowed (packages/sections/assets/motion.js HEAD_SNIPPET).
+    $head = __DIR__ . '/inc/motion-head.php';
+    if (file_exists($head)) echo '<script id="acfb-motion-head">' . (require $head) . '</script>' . "\n";
 }, 5);
 
 remove_action('wp_head', 'print_emoji_detection_script', 7);

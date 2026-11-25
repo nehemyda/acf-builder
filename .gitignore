@@ -25,3 +25,7 @@ infra/certs/
 wordpress/starter-theme/assets/
 wordpress/starter-theme/acf-json/
 wordpress/starter-theme/inc/icons.php
+wordpress/starter-theme/inc/composed-classes.php
+wordpress/starter-theme/inc/design-tables.php
+wordpress/starter-theme/inc/motion-head.php
+wordpress/starter-theme/src/motion.css

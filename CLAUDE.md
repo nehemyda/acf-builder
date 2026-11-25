@@ -33,6 +33,16 @@ Platform that turns a client's Content Creation (CC) form into an AI-designed, A
 - Site operations go through `apps/worker/src/sites/activities.ts`; each step must be idempotent and record itself in `site_environments.steps`. Snapshot before anything destructive.
 - Tenant isolation through `organization_id` + Postgres RLS on every tenant table.
 
+## Design Engine v2 (docs/08)
+
+- Gemini designs layouts as **composed** sections: flat node lists (`packages/design-spec/src/composed.ts`), guided by the knowledge base in `packages/ai/knowledge/` (versioned in `manifest.json`) and retrieved exemplars (`packages/ai/src/engine/exemplars.ts`).
+- Node lists are generated as **free-form JSON** (`Session.json`) then validated strictly (`normalizeComposed` + `checkComposed`). Don't use schema-constrained decoding for big node lists: Gemini fills optional enums at random and drops content.
+- Big structural choices (hero, palette, type, mask, motif…) are **dealt in code** (`engine/direction.ts`) with org history, never left to the model.
+- Composed sections render only from the class map `packages/sections/src/composed-classes.ts`. `pnpm theme:build` generates `inc/composed-classes.php`, `inc/design-tables.php` and the motion assets from it. After changing `composed.tsx`, `composed-classes.ts` or `inc/composed.php`, run `pnpm --filter @acfb/acf-compiler parity:composed`; it must pass.
+- Motion runtime: `packages/sections/assets/motion.{css,js}`, shared by the preview and the theme. Content is visible without JS, for reduced motion and for automation.
+- Quality loop: `apps/worker/src/design-critic.ts`. Render → automatic checks → rubric critique → revise → pairwise judge in both orders → keep the best version.
+- Dev tools: `/lab/composed` (exemplars under token sets) and `apps/worker/scripts/v2-try.ts` → `/lab/spec?f=…` (try v2 without touching a project). `DESIGN_ENGINE=v1` switches back to the old engine.
+
 ## Conventions
 
 - TypeScript strict, pnpm workspaces, Turborepo.

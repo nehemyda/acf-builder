@@ -362,7 +362,7 @@ export function Footer({ s, ctx, siteName }: Props<"footer"> & { siteName: strin
   const bg = s.background as Bg;
   const year = 2026;
   return (
-    <footer data-section-id={s.id} data-section-type="footer" className={cx("py-14", bg === "dark" ? "bg-(--c-text) text-(--c-bg)" : bg === "primary" ? "bg-(--c-primary) text-(--c-on-primary)" : "border-t border-(--c-border) bg-(--c-surface) text-(--c-text)")}>
+    <footer data-section-id={s.id} data-section-type="footer" className={cx("py-14", bg === "dark" ? "bg-(--c-dark) text-(--c-on-dark)" : bg === "primary" ? "bg-(--c-primary) text-(--c-on-primary)" : "border-t border-(--c-border) bg-(--c-surface) text-(--c-text)")}>
       <Container>
         {s.variant === "columns" ? (
           <div className="grid gap-10 md:grid-cols-[2fr_repeat(3,1fr)]">

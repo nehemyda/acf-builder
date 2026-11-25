@@ -7,6 +7,7 @@ import { generateText, NoObjectGeneratedError, Output, type LanguageModel } from
 import { z } from "zod";
 import {
   BACKGROUNDS,
+  FONTS,
   PAGE_SECTION_TYPES,
   SECTION_FIELDS,
   SECTION_VARIANTS,
@@ -19,6 +20,7 @@ import {
 } from "@acfb/design-spec";
 import type { DesignInput } from "./input";
 import { starterDesign } from "./starter";
+import { reviseComposed } from "./engine/revise";
 
 export interface AiUsageTotals {
   provider: "google";
@@ -74,6 +76,35 @@ export class Session {
       const fixed = repairToSchema(schema, raw);
       if (fixed.success) return fixed.data;
       throw new Error(`AI output did not match the schema: ${fixed.issues.slice(0, 5).join("; ")}`);
+    }
+  }
+  /**
+   * Free-form JSON (no schema-constrained decoding). For big node lists: constrained
+   * decoding with many optional enum fields made Gemini fill fields at random
+   * (e.g. hide:"desktop" everywhere) and drop content. Validate the result yourself.
+   */
+  async json(system: string, prompt: string | { text: string; images: Uint8Array[] }): Promise<unknown> {
+    const content =
+      typeof prompt === "string"
+        ? prompt
+        : [{ type: "text" as const, text: prompt.text }, ...prompt.images.map((img) => ({ type: "file" as const, data: img, mediaType: "image/png" }))];
+    this.usage.calls++;
+    const res = await generateText({
+      model: this.model,
+      system,
+      messages: [{ role: "user", content }],
+      maxRetries: 2,
+      providerOptions: { google: { responseMimeType: "application/json" } },
+    });
+    this.track(res.usage);
+    const text = res.text.trim().replace(/^```(?:json)?\s*|\s*```$/g, "");
+    try {
+      return JSON.parse(text);
+    } catch {
+      const a = text.indexOf("{");
+      const b = text.lastIndexOf("}");
+      if (a >= 0 && b > a) return JSON.parse(text.slice(a, b + 1));
+      throw new Error("AI returned text that is not JSON");
     }
   }
   private track(u: { inputTokens?: number; outputTokens?: number } | undefined) {
@@ -170,7 +201,7 @@ function pageContentSchema(sections: { id: string; type: SectionType }[]) {
   return z.object(shape);
 }
 
-function briefJson(input: DesignInput) {
+export function briefJson(input: DesignInput) {
   return JSON.stringify(
     {
       ...input,
@@ -351,6 +382,21 @@ Sections: ${page.sections.map((s) => `${s.id} (${s.type}: ${JSON.stringify(s.fie
     const reviseOne = async ([id, sectionNotes]: [string, string[]]) => {
       const idx = page.sections.findIndex((s) => s.id === id);
       const s = page.sections[idx]!;
+      if (s.type === "composed") {
+        const r = await reviseComposed(ai, next, s.fields, s.background, sectionNotes, {
+          pageTitle: page.title,
+          photos: input.photos.map((p) => `${p.assetId} (${p.tag ?? "other"}: ${p.name})`),
+          photoIds: new Set(input.photos.map((p) => p.assetId)),
+          links: next.pages.map((p) => (p.slug === "home" ? "/" : `/${p.slug}`)),
+        });
+        if (r.fields) {
+          page.sections[idx] = { ...s, fields: r.fields } as PageSectionT;
+          summary.push(`${page.title} › ${s.fields.name}: ${sectionNotes.join("; ").slice(0, 180)}`);
+        } else {
+          issues.push({ level: "warning", path: `pages.${page.slug}.${id}`, message: `Could not apply feedback to this section: ${r.problems.join("; ").slice(0, 160)}` });
+        }
+        return;
+      }
       try {
         const out = await ai.object(
           z.object({
@@ -377,7 +423,7 @@ Allowed variants: ${SECTION_VARIANTS[s.type].join(", ")}. Client photos you may 
 
   if (tokenNotes.length) {
     try {
-      next.tokens = await ai.object(Tokens, SYSTEM, `Update the site design tokens for this feedback. Change only what is asked.\nFeedback:\n${tokenNotes.map((l) => `- ${l}`).join("\n")}\nCurrent tokens: ${JSON.stringify(next.tokens)}`);
+      next.tokens = await reviseTokens(ai, next.tokens, tokenNotes);
       summary.push("Site colors / fonts updated");
     } catch (e) {
       issues.push({ level: "warning", path: "tokens", message: `Could not update colors/fonts: ${(e as Error).message.slice(0, 160)}` });
@@ -390,6 +436,30 @@ Allowed variants: ${SECTION_VARIANTS[s.type].join(", ")}. Client photos you may 
     return { spec, issues, usage: ai.usage, summary };
   }
   return { spec: res.spec, issues: [...issues, ...res.issues], usage: ai.usage, summary };
+}
+
+/**
+ * Changes colours/fonts from free-text feedback. Uses a small wire schema (the full Tokens
+ * schema with ~50 fonts is too big for Gemini); merged into the current tokens and validated.
+ */
+export async function reviseTokens(ai: Session, tokens: Tokens, notes: string[]): Promise<Tokens> {
+  const TokenWire = z.object({ colors: z.record(z.string(), z.string()), headingFont: z.string(), bodyFont: z.string() });
+  const out = await ai.object(
+    TokenWire,
+    SYSTEM,
+    `Update the site design tokens for this feedback. Change only what is asked; return every colour role.
+Feedback:\n${notes.map((l) => `- ${l}`).join("\n")}
+Current colours: ${JSON.stringify(tokens.colors)}
+Current fonts: ${tokens.fonts.heading} / ${tokens.fonts.body}. Allowed fonts: ${FONTS.join(", ")}`,
+  );
+  const colors = { ...tokens.colors } as Record<string, string | undefined>;
+  for (const [k, v] of Object.entries(out.colors)) if (k in colors && k !== "accentOnDark" && /^#[0-9a-fA-F]{6}$/.test(v)) colors[k] = v.toLowerCase();
+  const ok = (f: string) => (FONTS as readonly string[]).includes(f);
+  return {
+    ...tokens,
+    colors: colors as Tokens["colors"],
+    fonts: { heading: ok(out.headingFont) ? out.headingFont : tokens.fonts.heading, body: ok(out.bodyFont) ? out.bodyFont : tokens.fonts.body } as Tokens["fonts"],
+  };
 }
 
 /* ---------- Self-review (vision) ---------- */

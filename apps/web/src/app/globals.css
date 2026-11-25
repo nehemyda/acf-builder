@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "../../../../packages/sections/assets/motion.css";
 /* Site section library (preview renderer) */
 @source "../../../../packages/sections/src";
 

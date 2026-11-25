@@ -193,6 +193,9 @@ export function starterDesign(input: DesignInput): DesignSpec {
           showForm: true,
           bookingUrl: input.goals.bookingUrl,
         };
+      case "composed":
+        // Designed sections only come from the AI engine; the starter never plans one.
+        return { name: pageTitle, role: "other", container: "contained", pad: "lg", nodes: [{ id: "n1", parent: null, type: "heading", text: pageTitle, size: "h2" }] };
     }
   }
 

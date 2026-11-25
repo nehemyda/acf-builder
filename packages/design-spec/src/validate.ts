@@ -42,7 +42,8 @@ export interface SpecIssue {
 export function fixTokenContrast(tokens: Tokens): { tokens: Tokens; fixes: SpecIssue[] } {
   const c = { ...tokens.colors };
   const fixes: SpecIssue[] = [];
-  const pairs: [keyof typeof c, keyof typeof c, number][] = [
+  type Req = Exclude<keyof typeof c, "dark" | "onDark" | "accentOnDark">;
+  const pairs: [Req, Req, number][] = [
     ["text", "background", 4.5],
     ["text", "surface", 4.5],
     ["textMuted", "background", 4.5],
@@ -63,6 +64,16 @@ export function fixTokenContrast(tokens: Tokens): { tokens: Tokens; fixes: SpecI
       c[fg] = fixContrast(c[fg], c[bg], min);
     }
     if (c[fg] !== before) fixes.push({ level: "warning", path: `tokens.colors.${fg}`, message: `Adjusted ${fg} ${before} → ${c[fg]} for contrast on ${bg}` });
+  }
+  // v2 anchor surface: its text must read at 4.5:1 (light or dark, whichever the AI picked).
+  if (c.dark) {
+    const before = c.onDark;
+    const on = c.onDark ?? c.background;
+    c.onDark = contrast(on, c.dark) >= 4.5 ? on : fixContrast(on, c.dark, 4.5);
+    if (before && c.onDark !== before) fixes.push({ level: "warning", path: "tokens.colors.onDark", message: `Adjusted onDark ${before} → ${c.onDark} for contrast on dark` });
+    c.accentOnDark = fixContrast(c.primary, c.dark, 4.5);
+  } else {
+    delete c.accentOnDark;
   }
   return { tokens: { ...tokens, colors: c }, fixes };
 }
@@ -124,7 +135,8 @@ export function validateSpec(input: unknown): ValidationResult {
     }
     // Back-to-back identical section types look repetitive.
     page.sections.forEach((s, i) => {
-      if (i > 0 && page.sections[i - 1]!.type === s.type) {
+      // Designed (composed) sections each have their own layout; the critic checks their rhythm visually.
+      if (i > 0 && s.type !== "composed" && page.sections[i - 1]!.type === s.type) {
         issues.push({ level: "warning", path: `pages[${pi}].${s.id}`, message: `Two "${s.type}" sections in a row on ${page.title}` });
       }
     });
