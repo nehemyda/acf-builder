@@ -348,6 +348,8 @@ export interface RevisionNote {
   note: string;
   /** Screenshot of the pinned spot and images the reviewer attached ("make it look like this"). */
   images?: NoteImage[];
+  /** Images attached to this comment that may be PLACED in the design ("use the attached photo"). */
+  attachedPhotos?: { assetId: string; name: string }[];
 }
 
 /**
@@ -395,12 +397,14 @@ export async function reviseDesignWithAI(
     type Item = { id: string; note: string };
     const perSection = new Map<string, Item[]>();
     const noteImages = new Map<string, { id: string; images?: NoteImage[] }[]>();
+    const attachedPhotos = new Map<string, { assetId: string; name: string; noteId: string }[]>();
     const loose: Item[] = [];
     for (const n of list) {
       const item = { id: n.id!, note: n.note };
       if (n.sectionId && ids.has(n.sectionId)) {
         perSection.set(n.sectionId, [...(perSection.get(n.sectionId) ?? []), item]);
         if (n.images?.length) noteImages.set(n.sectionId, [...(noteImages.get(n.sectionId) ?? []), { id: n.id!, images: n.images }]);
+        if (n.attachedPhotos?.length) attachedPhotos.set(n.sectionId, [...(attachedPhotos.get(n.sectionId) ?? []), ...n.attachedPhotos.map((a) => ({ ...a, noteId: n.id! }))]);
       } else loose.push(item);
     }
 
@@ -445,8 +449,12 @@ Sections: ${page.sections.map((s) => `${s.id} (${s.type}: ${JSON.stringify(s.fie
           noteIds,
           images: sectionImageSet(noteImages.get(id) ?? []),
           pageTitle: page.title,
-          photos: input.photos.map((p) => `${p.assetId} (${p.tag ?? "other"}: ${p.name})`),
-          photoIds: new Set(input.photos.map((p) => p.assetId)),
+          // Images the reviewer attached may be placed too (e.g. "use the attached photo here").
+          photos: [
+            ...input.photos.map((p) => `${p.assetId} (${p.tag ?? "other"}: ${p.name})`),
+            ...(attachedPhotos.get(id) ?? []).map((a) => `${a.assetId} (photo the reviewer attached to comment [${a.noteId}]: ${a.name} — use it when that comment asks for it)`),
+          ],
+          photoIds: new Set([...input.photos.map((p) => p.assetId), ...(attachedPhotos.get(id) ?? []).map((a) => a.assetId)]),
           links: next.pages.map((p) => (p.slug === "home" ? "/" : `/${p.slug}`)),
         });
         if (r.fields) {
@@ -475,7 +483,11 @@ Feedback:\n${items.map((l) => `- [${l.id}] ${l.note}`).join("\n")}
 In "applied", report on each feedback id (${noteIds.join(", ")}): done or not, and one short sentence the client will read (what you changed, or why not). "done" is true ONLY if you changed the section for it; ignored, impossible or empty requests are done: false.
 
 Current section: ${JSON.stringify({ variant: s.variant, background: s.background, fields: s.fields })}
-Allowed variants: ${SECTION_VARIANTS[s.type].join(", ")}. Client photos you may use: ${photos}`,
+Allowed variants: ${SECTION_VARIANTS[s.type].join(", ")}. Client photos you may use: ${photos}${
+              attachedPhotos.get(id)?.length
+                ? `\nPhotos the reviewer attached (use {"assetId": "<id>"} when their comment asks for it): ${JSON.stringify(attachedPhotos.get(id)!.map((a) => ({ assetId: a.assetId, forComment: a.noteId, name: a.name })))}`
+                : ""
+            }`,
             sectionImageSet(noteImages.get(id) ?? []),
           ),
         );

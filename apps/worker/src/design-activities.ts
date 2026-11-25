@@ -154,6 +154,8 @@ export async function createDesignVersion(input: CreateDesignInput): Promise<Cre
           ].filter(Boolean);
           return {
             id: c.id,
+            // Attached images may also be placed in the design ("replace this photo with the attached one").
+            attachedPhotos: (c.attachments ?? []).filter((a) => /^image\/(png|jpeg|webp|gif)$/.test(a.mime)).map((a) => ({ assetId: a.assetId, name: a.name })),
             pageSlug: c.pageSlug,
             sectionId: c.sectionId,
             note: `${c.priority !== "none" ? `[${c.priority.toUpperCase()} priority] ` : ""}${c.body}\n(${extras.join(" ")})`,

@@ -787,12 +787,11 @@ export function PreviewShell({ project, viewer, design, versions, comments, appl
 
   const nextStepText = (() => {
     const s2 = project.status;
-    const pages = design?.pages.length ?? 0;
     if (!project.isCurrent) return "Viewing an older version";
     if (s2 === "design_generating") return "Generating a new version…";
     if (s2 === "design_client_review" && staff && openCount > 0 && project.revisionRound >= project.revisionLimit)
       return `Client review · no revision rounds left — grant one so the AI can apply ${openCount} comment${openCount === 1 ? "" : "s"}`;
-    if (s2 === "design_client_review") return clientCanDecide ? `${approved.size}/${pages} pages approved · approve or request changes` : `Waiting for the client · ${approved.size}/${pages} pages approved`;
+    if (s2 === "design_client_review") return clientCanDecide ? `Approve the design or request changes (${openCount} open comment${openCount === 1 ? "" : "s"})` : "Waiting for the client to approve or request changes";
     if (s2 === "design_internal_review") return staff ? "Internal review · send to the client or regenerate" : "The team is preparing the next version";
     if (s2 === "design_revision") return staff ? `Client asked for changes · apply ${openCount} comment${openCount === 1 ? "" : "s"} with AI` : "Your comments are being worked on";
     if (s2 === "design_failed") return "Design generation failed";
@@ -1513,9 +1512,9 @@ function Actions({
   gate: (fn: () => void) => void;
 }) {
   const [instructions, setInstructions] = useState("");
+  const [confirmApprove, setConfirmApprove] = useState(false);
   const [scope, setScope] = useState<"site" | "page">("site");
   const s = project.status;
-  const allApproved = design ? design.pages.every((p) => approved.has(p.slug)) : false;
   const roundsLeft = project.revisionLimit - project.revisionRound;
 
   if (!project.isCurrent) return <p className="text-sm text-muted">You're viewing an older version. Actions apply to the current version only.</p>;
@@ -1597,27 +1596,40 @@ function Actions({
   }
 
   if (s === "design_client_review") {
-    if (!clientCanDecide) return <p className="text-sm text-muted">Waiting for the client to review. {approved.size}/{design?.pages.length ?? 0} pages approved.</p>;
+    if (!clientCanDecide) return <p className="text-sm text-muted">Waiting for the client to approve the design or request changes.</p>;
+    const pages = design?.pages.length ?? 0;
     return (
       <div className="space-y-3">
-        <div className="flex items-center justify-between text-sm">
-          <span className="font-medium">Your review</span>
-          <span className="text-muted">
-            {approved.size}/{design?.pages.length} pages approved
-          </span>
-        </div>
-        {approved.has(slug) ? (
-          <p className="flex items-center gap-2 text-sm text-success">
-            <CheckCircle2 size={16} /> “{pageTitle}” approved
-          </p>
+        <div className="text-sm font-medium">Your review</div>
+        {/* One click approves the whole design (all pages). A short confirm: approving starts the website build. */}
+        {confirmApprove ? (
+          <div className="space-y-2 rounded-lg border border-primary/30 bg-primary-soft p-3 text-sm">
+            <p className="font-medium">Approve the whole design ({pages} page{pages === 1 ? "" : "s"})?</p>
+            <p className="text-xs text-muted">Your website will be built from this version.</p>
+            {openCount > 0 && (
+              <p className="flex gap-1.5 rounded-md bg-warning/10 px-2 py-1.5 text-xs text-foreground">
+                <AlertTriangle size={13} className="mt-0.5 shrink-0 text-warning" />
+                {openCount} open comment{openCount === 1 ? "" : "s"} won&apos;t be applied if you approve now. Use “Request changes” instead to have them done first.
+              </p>
+            )}
+            <div className="flex gap-2">
+              <Button
+                className="flex-1"
+                disabled={busy}
+                onClick={() => design && gate(() => run(() => api.approveDesign(project.id, design.id), () => setConfirmApprove(false)))}
+              >
+                <CheckCircle2 size={16} /> Yes, approve
+              </Button>
+              <Button variant="ghost" onClick={() => setConfirmApprove(false)}>
+                Cancel
+              </Button>
+            </div>
+          </div>
         ) : (
-          <Button className="w-full" variant="secondary" disabled={busy} onClick={() => design && gate(() => run(() => api.approvePage(project.id, design.id, slug)))}>
-            <Check size={16} /> Approve “{pageTitle}”
+          <Button className="w-full" disabled={busy} onClick={() => setConfirmApprove(true)}>
+            <CheckCircle2 size={16} /> Approve design
           </Button>
         )}
-        <Button className="w-full" disabled={busy || !allApproved} onClick={() => design && gate(() => run(() => api.approveDesign(project.id, design.id)))} title={allApproved ? undefined : "Approve every page first"}>
-          <CheckCircle2 size={16} /> Approve whole design
-        </Button>
         <div className="border-t border-border pt-3">
           <Button className="w-full" variant="ghost" disabled={busy || openCount === 0 || roundsLeft <= 0} onClick={() => design && gate(() => run(() => api.requestDesignChanges(project.id, design.id)))}>
             Request changes ({openCount} comment{openCount === 1 ? "" : "s"})

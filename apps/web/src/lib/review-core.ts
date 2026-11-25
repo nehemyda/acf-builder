@@ -246,20 +246,36 @@ export async function approveDesignAs(a: Actor, p: Project, designId: string): P
   if (p.status !== "design_client_review") return { ok: false, error: "The design can be approved while it is in client review." };
   if (!canDecide(a)) return { ok: false, error: "Only the client (or an Admin on their behalf) can approve." };
   const d = await db.query.designs.findFirst({ where: eq(designs.id, designId) });
+  if (!d?.spec) return { ok: false, error: "Design not found" };
+  // One click approves the whole design: every page not approved yet is approved now (recorded per page).
   const approved = await approvedPages(designId);
-  const missing = d?.spec?.pages.filter((pg) => !approved.has(pg.slug)).map((pg) => pg.title) ?? [];
-  if (missing.length) return { ok: false, error: `Approve every page first. Still to approve: ${missing.join(", ")}.` };
+  const meta = await clientMeta();
+  const missing = d.spec.pages.filter((pg) => !approved.has(pg.slug));
+  if (missing.length) {
+    await db.insert(approvals).values(
+      missing.map((pg) => ({
+        projectId: p.id,
+        kind: "design_page" as const,
+        targetId: designId,
+        pageSlug: pg.slug,
+        decision: "approved" as const,
+        ...approvalActor(a),
+        note: "Approved with the whole design",
+        ...meta,
+      })),
+    );
+  }
   await db.insert(approvals).values({
     projectId: p.id,
     kind: "design_full",
     targetId: designId,
     decision: "approved",
     ...approvalActor(a),
-    note: `Design v${d?.version} approved${a.kind === "guest" ? ` by ${a.name} (review link)` : ""}`,
-    ...(await clientMeta()),
+    note: `Design v${d.version} approved (all ${d.spec.pages.length} pages)${a.kind === "guest" ? ` by ${a.name} (review link)` : ""}`,
+    ...meta,
   });
   const { guest, ...actor } = transitionActor(a);
-  await transitionProject(p.id, { to: "design_approved", ...actor, meta: { designId, version: d?.version, ...(guest ? { guest } : {}) } });
+  await transitionProject(p.id, { to: "design_approved", ...actor, meta: { designId, version: d.version, ...(guest ? { guest } : {}) } });
   return { ok: true };
 }
 
