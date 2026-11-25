@@ -1,12 +1,12 @@
 "use server";
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { and, db, eq, siteEnvironments, sites, snapshots, writeAudit } from "@acfb/db";
 import { decryptSecret } from "@acfb/shared/secret";
 import { getAccessibleProject, requireAdmin } from "@/lib/session";
-import { startWorkflow } from "@/lib/temporal";
+import { executeWorkflow, startWorkflow } from "@/lib/temporal";
 
 type Result<T = object> = ({ ok: true } & T) | { ok: false; error: string };
 
@@ -19,6 +19,34 @@ async function siteFor(projectId: string) {
   const env = await db.query.siteEnvironments.findFirst({ where: and(eq(siteEnvironments.siteId, site.id), eq(siteEnvironments.name, "staging")) });
   if (!env) throw new Error("No staging environment");
   return { u, p, site, env };
+}
+
+/**
+ * One-click wp-admin login (Admins only, audited). Returns a one-time link valid for 60 seconds.
+ * The token stays here: the worker only gets its hash and stores that in WordPress.
+ */
+export async function wpAdminLoginLink(projectId: string, envName: "staging" | "live" = "staging"): Promise<Result<{ url: string }>> {
+  try {
+    const { u, p, site } = await siteFor(projectId);
+    const which = z.enum(["staging", "live"]).parse(envName);
+    const env = await db.query.siteEnvironments.findFirst({ where: and(eq(siteEnvironments.siteId, site.id), eq(siteEnvironments.name, which)) });
+    if (!env) return { ok: false, error: `No ${which} site yet` };
+    const token = randomBytes(32).toString("base64url");
+    const tokenHash = createHash("sha256").update(token).digest("hex");
+    await executeWorkflow("wpLoginWorkflow", `wplogin-${env.id}-${randomUUID()}`, { projectId: p.id, envName: which, tokenHash });
+    await writeAudit(db, {
+      organizationId: p.organizationId,
+      actorType: "user",
+      actorId: u.id,
+      action: "site.wp_admin_login",
+      entityType: "project",
+      entityId: p.id,
+      meta: { env: which, wpUser: site.wpAdminUser },
+    });
+    return { ok: true, url: `${env.url}/wp-login.php?acfb_login=${token}` };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message.replace(/^.*?Error: /, "").slice(0, 300) };
+  }
 }
 
 /** Reveals the WP admin password (Admins only; every reveal is audited). */

@@ -380,6 +380,17 @@ export async function commentShotWorkflow({ commentId }: { commentId: string }):
   return site.shootComment({ commentId });
 }
 
+// One-click wp-admin login: quick, the user is waiting on it.
+const login = wf.proxyActivities<typeof activities>({
+  startToCloseTimeout: "30 seconds",
+  retry: { maximumAttempts: 2, initialInterval: "1 second" },
+});
+
+/** Prepares a one-time wp-admin login (the web app holds the token; only its hash comes here). */
+export async function wpLoginWorkflow(input: { projectId: string; envName: "staging" | "live"; tokenHash: string }): Promise<{ ok: true }> {
+  return login.prepareWpLogin(input);
+}
+
 /* ---------------- AI edit agent (Phase 4) ---------------- */
 
 const agent = wf.proxyActivities<typeof activities>({

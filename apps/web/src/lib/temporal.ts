@@ -72,6 +72,13 @@ export async function startWorkflow(type: string, workflowId: string, arg: unkno
   await client.workflow.start(type, { taskQueue: TASK_QUEUE, workflowId, args: [arg] });
 }
 
+/** Runs a short workflow and waits for its result (for quick, user-facing steps only). */
+export async function executeWorkflow<T>(type: string, workflowId: string, arg: unknown, timeoutMs = 30_000): Promise<T> {
+  const client = await getClient();
+  const handle = await client.workflow.start(type, { taskQueue: TASK_QUEUE, workflowId, args: [arg], workflowExecutionTimeout: timeoutMs });
+  return (await handle.result()) as T;
+}
+
 export async function signalWorkflow(workflowId: string, signal: string, arg: unknown) {
   const client = await getClient();
   await client.workflow.getHandle(workflowId).signal(signal, arg);

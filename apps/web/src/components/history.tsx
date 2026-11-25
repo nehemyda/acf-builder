@@ -44,6 +44,7 @@ export function describeAudit(action: string, after: unknown, meta: unknown): st
   }
   if (action === "site.created") return "WordPress site created";
   if (action === "site.credentials_viewed") return "WordPress password viewed";
+  if (action === "site.wp_admin_login") return "Logged in to wp-admin (one-click)";
   if (action === "snapshot.created") return "Manual snapshot taken";
   if (action === "snapshot.restored") return "Snapshot restored";
   if (action === "site.launched") return "Site launched (live)";

@@ -154,5 +154,6 @@ async function notifyForTransition(p: ProjectRow, from: ProjectStatus, req: Tran
 export * from "./sites/activities";
 export { syncWpEdits } from "./sites/sync";
 export { shootComment } from "./comment-shots";
+export { prepareWpLogin } from "./sites/login";
 export * from "./qa/activities";
 export * from "./agent/activities";

@@ -2,9 +2,9 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Camera, CheckCircle2, Copy, ExternalLink, Eye, Globe, History, Loader2, RefreshCw, Rocket, RotateCcw, Send, XCircle } from "lucide-react";
+import { Camera, CheckCircle2, LogIn, Copy, ExternalLink, Eye, Globe, History, Loader2, RefreshCw, Rocket, RotateCcw, Send, XCircle } from "lucide-react";
 import type { ProjectStatus } from "@acfb/shared";
-import { publishToLive, pullWordPressEdits, restoreSiteSnapshot, revealWpPassword, takeManualSnapshot } from "@/app/admin/site-actions";
+import { publishToLive, pullWordPressEdits, wpAdminLoginLink, restoreSiteSnapshot, revealWpPassword, takeManualSnapshot } from "@/app/admin/site-actions";
 import { staffTransition } from "@/app/admin/actions";
 import { Badge, Button, Card } from "@/components/ui";
 import { BuildProgress } from "@/components/build-progress";
@@ -190,7 +190,10 @@ export function SiteControls({ projectId, status, admin, failure, placeholders, 
                 {live.url.replace(/^https?:\/\//, "")} <ExternalLink size={12} />
               </a>
             </div>
-            {status === "live" && <Badge tone="success">Live</Badge>}
+            <div className="flex flex-col items-end gap-1">
+              {status === "live" && <Badge tone="success">Live</Badge>}
+              {admin && <WpLoginButton projectId={projectId} envName="live" onError={setError} className="text-xs" />}
+            </div>
           </div>
           {admin &&
             status === "live" &&
@@ -227,9 +230,7 @@ export function SiteControls({ projectId, status, admin, failure, placeholders, 
             <div className="rounded-lg bg-background p-3">
               <div className="mb-1 flex items-center justify-between text-xs text-muted">
                 <span>WordPress admin</span>
-                <a href={`${env.url}/wp-admin/`} target="_blank" rel="noreferrer" className="text-primary hover:underline">
-                  Open wp-admin
-                </a>
+                <WpLoginButton projectId={projectId} envName="staging" onError={setError} />
               </div>
               <div className="font-mono text-xs">
                 User: {site.wpAdminUser}
@@ -307,5 +308,38 @@ export function SiteControls({ projectId, status, admin, failure, placeholders, 
       )}
       {error && <p className="text-sm text-danger">{error}</p>}
     </Card>
+  );
+}
+
+/** One-click wp-admin login: a one-time link (60 s), opened in a new tab. */
+function WpLoginButton({ projectId, envName, onError, className }: { projectId: string; envName: "staging" | "live"; onError: (e: string | null) => void; className?: string }) {
+  const [pending, setPending] = useState(false);
+  return (
+    <button
+      type="button"
+      disabled={pending}
+      className={cn("inline-flex cursor-pointer items-center gap-1 font-medium text-primary hover:underline disabled:cursor-wait disabled:opacity-60", className)}
+      title={`Log in to the ${envName} wp-admin as the site admin (one-time link)`}
+      onClick={async () => {
+        onError(null);
+        // Open the tab now (in the click) so pop-up blockers allow it, then send it to the link.
+        const tab = window.open("about:blank", "_blank");
+        setPending(true);
+        try {
+          const r = await wpAdminLoginLink(projectId, envName);
+          if (!r.ok) {
+            tab?.close();
+            onError(`wp-admin login: ${r.error}`);
+          } else if (tab) {
+            tab.opener = null;
+            tab.location.href = r.url;
+          } else window.location.href = r.url;
+        } finally {
+          setPending(false);
+        }
+      }}
+    >
+      {pending ? <Loader2 size={12} className="animate-spin" /> : <LogIn size={12} />} {pending ? "Logging in…" : "Log in to wp-admin"}
+    </button>
   );
 }
