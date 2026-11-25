@@ -12,6 +12,7 @@
   "scripts": {
     "generate": "drizzle-kit generate",
     "migrate": "tsx --env-file=../../.env src/migrate.ts",
+    "rls:check": "tsx --env-file=../../.env src/rls-check.ts",
     "studio": "drizzle-kit studio",
     "typecheck": "tsc --noEmit"
   },

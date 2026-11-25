@@ -11,7 +11,7 @@ import { isAdmin, isStaff, STATUS_LABELS, type ProjectStatus, type Role } from "
 import type { AiUsage, DesignIssue } from "@acfb/db/schema";
 import { Badge, Button, StatusBadge, Textarea } from "@/components/ui";
 import { cn, timeAgo } from "@/lib/utils";
-import { guestAddComment, guestApproveDesign, guestApprovePage, guestRequestChanges } from "../../r/actions";
+import { guestAddComment, guestApproveDesign, guestApprovePage, guestRequestChanges, startGuestReview } from "../../r/actions";
 import { addComment, approveAndBuild, approveDesign, approvePage, grantExtraRound, requestDesignChanges, resolveComment, staffDesignAction } from "../actions";
 import { createReviewLink, revokeReviewLink } from "../link-actions";
 
@@ -44,7 +44,8 @@ interface Props {
   comments: PreviewComment[];
   approvedPages: string[];
   /** Guest on a public review link (/r/<token>): acts as the client, no login. */
-  guest?: { token: string; renderKey: string; name: string };
+  /** name is null until the guest says who they are (asked on their first comment or approval). */
+  guest?: { token: string; renderKey: string; name: string | null };
   /** Staff only: is the client's approval needed before WordPress is built? */
   approvalRequired?: boolean;
   /** Staff only: the project's active public review link (null = none). */
@@ -96,6 +97,16 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
   const router = useRouter();
   const staff = !guest && isStaff(viewer.role);
   const api = useMemo(() => reviewApi(guest), [guest]);
+  // Guests can look right away; we ask their name once, the first time they comment or decide.
+  const [guestName, setGuestName] = useState(guest?.name ?? null);
+  const [identify, setIdentify] = useState<null | (() => void)>(null);
+  const gate = useCallback(
+    (fn: () => void) => {
+      if (guest && !guestName) setIdentify(() => fn);
+      else fn();
+    },
+    [guest, guestName],
+  );
   const [slug, setSlug] = useState(design?.pages[0]?.slug ?? "home");
   const [device, setDevice] = useState<(typeof DEVICES)[number]["key"]>("desktop");
   const [commentMode, setCommentMode] = useState(false);
@@ -188,7 +199,7 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
       <header className="flex flex-wrap items-center gap-3 border-b border-border bg-surface px-4 py-2">
         {guest ? (
           <span className="flex items-center gap-1.5 rounded-full bg-background px-2.5 py-1 text-xs text-muted" title="Your name is shown on your comments and approvals">
-            <UserRound size={14} /> {guest.name}
+            <UserRound size={14} /> {guestName ?? "Guest"}
           </span>
         ) : (
           <Link href={backHref} className="flex items-center gap-1 text-sm text-muted hover:text-foreground">
@@ -236,10 +247,12 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
           <Button
             size="sm"
             variant={commentMode ? "primary" : "secondary"}
-            onClick={() => {
-              setCommentMode((v) => !v);
-              setPending(null);
-            }}
+            onClick={() =>
+              gate(() => {
+                setCommentMode((v) => !v);
+                setPending(null);
+              })
+            }
           >
             <MessageSquarePlus size={16} /> {commentMode ? "Click on the page…" : "Comment"}
           </Button>
@@ -291,6 +304,7 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
               run={run}
               api={api}
               approvalRequired={approvalRequired}
+              gate={gate}
             />
             {error && <p className="text-sm text-danger">{error}</p>}
           </div>
@@ -450,6 +464,65 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
           </div>
         </aside>
       </div>
+      {guest && identify && (
+        <IdentifyDialog
+          token={guest.token}
+          onCancel={() => setIdentify(null)}
+          onDone={(name) => {
+            const next = identify;
+            setGuestName(name);
+            setIdentify(null);
+            next();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/** Asked once, on a guest's first comment or decision: who is reviewing (shown on comments, recorded on approvals). */
+function IdentifyDialog({ token, onCancel, onDone }: { token: string; onCancel: () => void; onDone: (name: string) => void }) {
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, start] = useTransition();
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/30 p-4" role="dialog" aria-modal="true" aria-labelledby="identify-title" onClick={onCancel}>
+      <form
+        className="w-full max-w-sm rounded-xl border border-border bg-surface p-6 shadow-lg"
+        onClick={(e) => e.stopPropagation()}
+        onSubmit={(e) => {
+          e.preventDefault();
+          start(async () => {
+            setError(null);
+            const r = await startGuestReview(token, { name, email });
+            if (!r.ok) return setError(r.error);
+            onDone(name.trim());
+          });
+        }}
+      >
+        <h2 id="identify-title" className="font-semibold">Who&apos;s reviewing?</h2>
+        <p className="mt-1 text-sm text-muted">Your name is shown with your comments. No account or password needed.</p>
+        <div className="mt-4 space-y-3">
+          <label className="block text-sm">
+            <span className="mb-1 block font-medium">Your name</span>
+            <input autoFocus required autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} className="h-10 w-full rounded-lg border border-border bg-background px-3" />
+          </label>
+          <label className="block text-sm">
+            <span className="mb-1 block font-medium">Email</span>
+            <input required type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} className="h-10 w-full rounded-lg border border-border bg-background px-3" />
+          </label>
+        </div>
+        {error && <p className="mt-3 text-sm text-danger">{error}</p>}
+        <div className="mt-5 flex gap-2">
+          <Button className="flex-1" disabled={busy}>
+            Continue
+          </Button>
+          <Button type="button" variant="ghost" onClick={onCancel}>
+            Cancel
+          </Button>
+        </div>
+      </form>
     </div>
   );
 }
@@ -468,6 +541,7 @@ function Actions({
   run,
   api,
   approvalRequired,
+  gate,
 }: {
   project: Props["project"];
   design: Props["design"];
@@ -482,6 +556,7 @@ function Actions({
   run: (fn: () => Promise<{ ok: boolean; error?: string }>, after?: () => void) => void;
   api: ReviewApi;
   approvalRequired: boolean;
+  gate: (fn: () => void) => void;
 }) {
   const [instructions, setInstructions] = useState("");
   const [scope, setScope] = useState<"site" | "page">("site");
@@ -582,15 +657,15 @@ function Actions({
             <CheckCircle2 size={16} /> “{pageTitle}” approved
           </p>
         ) : (
-          <Button className="w-full" variant="secondary" disabled={busy} onClick={() => design && run(() => api.approvePage(project.id, design.id, slug))}>
+          <Button className="w-full" variant="secondary" disabled={busy} onClick={() => design && gate(() => run(() => api.approvePage(project.id, design.id, slug)))}>
             <Check size={16} /> Approve “{pageTitle}”
           </Button>
         )}
-        <Button className="w-full" disabled={busy || !allApproved} onClick={() => design && run(() => api.approveDesign(project.id, design.id))} title={allApproved ? undefined : "Approve every page first"}>
+        <Button className="w-full" disabled={busy || !allApproved} onClick={() => design && gate(() => run(() => api.approveDesign(project.id, design.id)))} title={allApproved ? undefined : "Approve every page first"}>
           <CheckCircle2 size={16} /> Approve whole design
         </Button>
         <div className="border-t border-border pt-3">
-          <Button className="w-full" variant="ghost" disabled={busy || openCount === 0 || roundsLeft <= 0} onClick={() => design && run(() => api.requestDesignChanges(project.id, design.id))}>
+          <Button className="w-full" variant="ghost" disabled={busy || openCount === 0 || roundsLeft <= 0} onClick={() => design && gate(() => run(() => api.requestDesignChanges(project.id, design.id)))}>
             Request changes ({openCount} comment{openCount === 1 ? "" : "s"})
           </Button>
           <p className="mt-1 text-center text-xs text-muted">

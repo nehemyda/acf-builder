@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { z } from "zod";
-import { db, eq, reviewLinks, writeAudit } from "@acfb/db";
+import { db, eq, reviewLinks, withDbContext, writeAudit } from "@acfb/db";
 import { addCommentAs, approveDesignAs, approvePageAs, requestChangesAs, type Actor, type Result } from "@/lib/review-core";
 import { getGuest, resolveReviewLink, setGuest } from "@/lib/review-links";
 
@@ -14,15 +14,19 @@ import { getGuest, resolveReviewLink, setGuest } from "@/lib/review-links";
 
 const tokenSchema = z.string().regex(/^[A-Za-z0-9_-]{30,80}$/);
 
-async function guestCtx(token: string, designId?: string) {
+type GuestCtx = { actor: Actor; p: Awaited<ReturnType<typeof resolveReviewLink>> extends infer R ? (R extends { ok: true; project: infer P } ? P : never) : never };
+
+/** Resolves the link + guest, then runs fn inside the link's agency (Row Level Security) context. */
+async function asGuest<T>(token: string, designId: string | undefined, fn: (c: GuestCtx) => Promise<T>): Promise<T> {
   const r = await resolveReviewLink(tokenSchema.parse(token));
   if (!r.ok) throw new Error(r.reason === "expired" ? "This review link has expired." : "This review link is no longer valid.");
   const guest = await getGuest(r.link.id);
   if (!guest) throw new Error("Please enter your name and email first.");
   if (designId && designId !== r.project.currentDesignId) throw new Error("A newer version of the design is available. Refresh the page.");
-  await db.update(reviewLinks).set({ lastUsedAt: new Date() }).where(eq(reviewLinks.id, r.link.id));
-  const actor: Actor = { kind: "guest", linkId: r.link.id, name: guest.name, email: guest.email };
-  return { actor, p: r.project };
+  return withDbContext({ orgId: r.link.organizationId }, async () => {
+    await db.update(reviewLinks).set({ lastUsedAt: new Date() }).where(eq(reviewLinks.id, r.link.id));
+    return fn({ actor: { kind: "guest", linkId: r.link.id, name: guest.name, email: guest.email }, p: r.project });
+  });
 }
 
 function done(token: string, projectId: string): Result {
@@ -49,7 +53,7 @@ export async function startGuestReview(token: string, input: z.input<typeof gues
     const { name, email } = parsed.data;
     await setGuest({ linkId: r.link.id, name, email });
     const h = await headers();
-    await writeAudit(db, {
+    await withDbContext({ orgId: r.link.organizationId }, () => writeAudit(db, {
       organizationId: r.project.organizationId,
       actorType: "user",
       actorId: null,
@@ -58,7 +62,7 @@ export async function startGuestReview(token: string, input: z.input<typeof gues
       entityId: r.project.id,
       after: { name, email },
       meta: { reviewLinkId: r.link.id, ip: h.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "127.0.0.1", userAgent: h.get("user-agent") },
-    });
+    }));
     revalidatePath(`/r/${token}`);
     return { ok: true };
   } catch (e) {
@@ -77,9 +81,10 @@ const commentInput = z.object({
 export async function guestAddComment(token: string, input: z.input<typeof commentInput>): Promise<Result> {
   try {
     const data = commentInput.parse(input);
-    const { actor, p } = await guestCtx(token, data.designId);
-    const r = await addCommentAs(actor, p, data);
-    return r.ok ? done(token, p.id) : r;
+    return await asGuest(token, data.designId, async ({ actor, p }) => {
+      const r = await addCommentAs(actor, p, data);
+      return r.ok ? done(token, p.id) : r;
+    });
   } catch (e) {
     return fail(e);
   }
@@ -87,9 +92,11 @@ export async function guestAddComment(token: string, input: z.input<typeof comme
 
 export async function guestApprovePage(token: string, designId: string, pageSlug: string): Promise<Result> {
   try {
-    const { actor, p } = await guestCtx(token, z.string().uuid().parse(designId));
-    const r = await approvePageAs(actor, p, designId, z.string().regex(/^[a-z0-9-]{1,40}$/).parse(pageSlug));
-    return r.ok ? done(token, p.id) : r;
+    const slug = z.string().regex(/^[a-z0-9-]{1,40}$/).parse(pageSlug);
+    return await asGuest(token, z.string().uuid().parse(designId), async ({ actor, p }) => {
+      const r = await approvePageAs(actor, p, designId, slug);
+      return r.ok ? done(token, p.id) : r;
+    });
   } catch (e) {
     return fail(e);
   }
@@ -97,9 +104,10 @@ export async function guestApprovePage(token: string, designId: string, pageSlug
 
 export async function guestApproveDesign(token: string, designId: string): Promise<Result> {
   try {
-    const { actor, p } = await guestCtx(token, z.string().uuid().parse(designId));
-    const r = await approveDesignAs(actor, p, designId);
-    return r.ok ? done(token, p.id) : r;
+    return await asGuest(token, z.string().uuid().parse(designId), async ({ actor, p }) => {
+      const r = await approveDesignAs(actor, p, designId);
+      return r.ok ? done(token, p.id) : r;
+    });
   } catch (e) {
     return fail(e);
   }
@@ -107,9 +115,10 @@ export async function guestApproveDesign(token: string, designId: string): Promi
 
 export async function guestRequestChanges(token: string, designId: string): Promise<Result> {
   try {
-    const { actor, p } = await guestCtx(token, z.string().uuid().parse(designId));
-    const r = await requestChangesAs(actor, p, designId);
-    return r.ok ? done(token, p.id) : r;
+    return await asGuest(token, z.string().uuid().parse(designId), async ({ actor, p }) => {
+      const r = await requestChangesAs(actor, p, designId);
+      return r.ok ? done(token, p.id) : r;
+    });
   } catch (e) {
     return fail(e);
   }

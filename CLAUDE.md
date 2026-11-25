@@ -32,7 +32,8 @@ Platform that turns a client's Content Creation (CC) form into an AI-designed, A
 - QA (`apps/worker/src/qa/activities.ts`) is the safety net: when it finds a problem in generated sites, fix the generator (section components, validator, plugin setup), not just the one site.
 - Site operations go through `apps/worker/src/sites/activities.ts`; each step must be idempotent and record itself in `site_environments.steps`. Snapshot before anything destructive.
 - Edits made in WP admin are kept: anything that re-imports content (agent edit, rebuild, publish) first runs `syncWpEdits` (`apps/worker/src/sites/sync.ts` → `mergeWpEdits` in `packages/acf-compiler/src/reverse.ts`, a three-way merge against `site_environments.wp_baseline` / the last import). New import paths must do the same; an import resets `wp_baseline`, a restore puts back the snapshot's. Dry run: `apps/worker/scripts/wp-sync-check.mts <projectId>`.
-- Tenant isolation through `organization_id` + Postgres RLS on every tenant table.
+- Tenant isolation through `organization_id` + Postgres RLS on every tenant table (migration `0008_tenant_rls`). The web app runs as role `acfb_app` (`ACFB_DB_RLS=app`); `packages/db` sets `app.org_id`/`app.user_id` per query from the session (`apps/web/src/lib/db-context.ts`). No context → no rows. Paths without a session (review links, signed render/asset keys) use `withDbContext(...)`. The worker and scripts run as the owner (system). New tenant tables need a policy: `pnpm --filter @acfb/db rls:check` must pass.
+- `withDbContext(ctx, fn)` awaits inside the context; drizzle queries are lazy, so never run one outside it.
 
 ## Design Engine v2 (docs/08)
 

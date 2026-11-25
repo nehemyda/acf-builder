@@ -3,9 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev --port 3000",
-    "build": "next build",
-    "start": "next start",
+    "dev": "ACFB_DB_RLS=app next dev --port 3000",
+    "build": "ACFB_DB_RLS=app next build",
+    "start": "ACFB_DB_RLS=app next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "seed": "tsx --env-file=../../.env scripts/seed.ts",

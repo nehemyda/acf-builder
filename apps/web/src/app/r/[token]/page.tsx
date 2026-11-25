@@ -1,10 +1,9 @@
 import type { Metadata } from "next";
-import { and, approvals, db, designs, eq } from "@acfb/db";
+import { and, approvals, db, designs, eq, withDbContext } from "@acfb/db";
 import { signPreviewToken } from "@acfb/shared/sign";
 import { PreviewShell } from "@/app/preview/[projectId]/shell";
 import { loadPreviewComments } from "@/lib/preview-data";
 import { getGuest, LINK_VISIBLE, resolveReviewLink } from "@/lib/review-links";
-import { GuestGate } from "./gate";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Design review", robots: { index: false, follow: false } };
@@ -36,28 +35,34 @@ export default async function ReviewLinkPage({ params }: PageProps<"/r/[token]">
     return <Notice title={`${p.name} — design in progress`} body="The design isn't ready for review yet. You'll be able to see it here as soon as it is shared with you." />;
   }
 
+  // No sign-in: the design shows right away; the name is asked on the first comment or decision.
   const guest = await getGuest(link.id);
-  if (!guest) return <GuestGate token={token} projectName={p.name} />;
+  const currentDesignId = p.currentDesignId;
 
-  const d = await db.query.designs.findFirst({ where: and(eq(designs.id, p.currentDesignId), eq(designs.projectId, p.id)) });
-  if (!d?.spec) return <Notice title={p.name} body="The design isn't available right now. Please try again in a minute." />;
-
-  const comments = await loadPreviewComments(d.id);
-  const pageApprovals = (await db.query.approvals.findMany({ where: and(eq(approvals.targetId, d.id), eq(approvals.kind, "design_page")) }))
-    .map((a) => a.pageSlug!)
-    .filter(Boolean);
+  // No session: read in the link's agency (Row Level Security) context.
+  const data = await withDbContext({ orgId: link.organizationId }, async () => {
+    const d = await db.query.designs.findFirst({ where: and(eq(designs.id, currentDesignId), eq(designs.projectId, p.id)) });
+    if (!d?.spec) return null;
+    const comments = await loadPreviewComments(d.id);
+    const pageApprovals = (await db.query.approvals.findMany({ where: and(eq(approvals.targetId, d.id), eq(approvals.kind, "design_page")) }))
+      .map((a) => a.pageSlug!)
+      .filter(Boolean);
+    return { d, spec: d.spec, comments, pageApprovals };
+  });
+  if (!data) return <Notice title={p.name} body="The design isn't available right now. Please try again in a minute." />;
+  const { d, comments, pageApprovals } = data;
 
   return (
     <PreviewShell
       project={{ id: p.id, name: p.name, status: p.status, revisionRound: p.revisionRound, revisionLimit: p.revisionLimit, isCurrent: true }}
-      viewer={{ role: "client", name: guest.name }}
-      guest={{ token, renderKey: signPreviewToken(p.id, 24 * 3600), name: guest.name }}
+      viewer={{ role: "client", name: guest?.name ?? "Guest" }}
+      guest={{ token, renderKey: signPreviewToken(p.id, 24 * 3600), name: guest?.name ?? null }}
       design={{
         id: d.id,
         version: d.version,
         source: d.source,
         status: d.status,
-        pages: d.spec.pages.map((pg) => ({ slug: pg.slug, title: pg.title })),
+        pages: data.spec.pages.map((pg) => ({ slug: pg.slug, title: pg.title })),
         issues: [],
         selfReview: null,
         aiUsage: null,

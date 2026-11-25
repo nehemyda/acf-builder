@@ -1,4 +1,4 @@
-import { assets, db, eq } from "@acfb/db";
+import { assets, db, eq, sql, withDbContext } from "@acfb/db";
 import { verifyPreviewToken } from "@acfb/shared/sign";
 import { getAccessibleProject, getCurrentUser } from "@/lib/session";
 import { getObject } from "@/lib/storage";
@@ -6,11 +6,17 @@ import { getObject } from "@/lib/storage";
 export async function GET(req: Request, ctx: RouteContext<"/api/assets/[id]">) {
   const { id } = await ctx.params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) return new Response("Not found", { status: 404 });
-  const a = await db.query.assets.findFirst({ where: eq(assets.id, id) });
+  // Access: signed preview token for this asset's project (screenshots, review links), or a signed-in user.
+  const claims = verifyPreviewToken(new URL(req.url).searchParams.get("k"));
+  // With a signed key there's no session: read inside the owning agency's RLS context.
+  const org = claims
+    ? (await withDbContext({}, () => db.execute<{ org: string | null }>(sql`select acfb_asset_org(${id}::uuid) as org`))).rows[0]?.org
+    : undefined;
+  if (claims && !org) return new Response("Not found", { status: 404 });
+  const load = () => db.query.assets.findFirst({ where: eq(assets.id, id) });
+  const a = org ? await withDbContext({ orgId: org }, load) : await load();
   if (!a) return new Response("Not found", { status: 404 });
 
-  // Access: signed preview token for this asset's project (screenshots), or a signed-in user.
-  const claims = verifyPreviewToken(new URL(req.url).searchParams.get("k"));
   if (claims) {
     if (claims.p !== a.projectId) return new Response("Not found", { status: 404 });
   } else {

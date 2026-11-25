@@ -57,6 +57,13 @@
       "when": 1795629652161,
       "tag": "0007_snapshot_wp_baseline",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795630370165,
+      "tag": "0008_tenant_rls",
+      "breakpoints": true
     }
   ]
 }

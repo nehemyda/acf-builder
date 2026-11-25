@@ -2,9 +2,10 @@ import "server-only";
 import { cache } from "react";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { db, memberships, organizations, projects, and, eq } from "@acfb/db";
+import { db, memberships, organizations, projects, and, eq, withDbContext } from "@acfb/db";
 import { isAdmin, isStaff, type Role } from "@acfb/shared";
 import { auth } from "./auth";
+import "./db-context"; // registers the Row Level Security context for every query in this request
 
 export interface CurrentUser {
   id: string;
@@ -18,9 +19,14 @@ export interface CurrentUser {
 
 /** Data Access Layer: the one place that reads the session. */
 export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
-  const s = await auth.api.getSession({ headers: await headers() });
+  // The session lives in global auth tables: read it with an explicit (empty) RLS context so the
+  // per-query resolver (db-context.ts, which calls this function) is never re-entered.
+  const h = await headers();
+  const s = await withDbContext({}, () => auth.api.getSession({ headers: h }));
   if (!s) return null;
-  const m = await db
+  // Before the agency is known, RLS lets a user read only their own memberships.
+  const m = await withDbContext({ userId: s.user.id }, () =>
+    db
     .select({
       role: memberships.role,
       organizationId: memberships.organizationId,
@@ -30,7 +36,8 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
     .from(memberships)
     .innerJoin(organizations, eq(organizations.id, memberships.organizationId))
     .where(eq(memberships.userId, s.user.id))
-    .limit(1);
+    .limit(1),
+  );
   const mem = m[0];
   if (!mem) return null;
   return { id: s.user.id, name: s.user.name, email: s.user.email, ...mem };

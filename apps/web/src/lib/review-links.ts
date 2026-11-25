@@ -1,7 +1,7 @@
 import "server-only";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
-import { and, db, desc, eq, gt, isNull, projects, reviewLinks } from "@acfb/db";
+import { and, db, desc, eq, gt, isNull, projects, reviewLinks, withDbContext } from "@acfb/db";
 import { decryptSecret, encryptSecret } from "@acfb/shared/secret";
 import type { ProjectStatus } from "@acfb/shared";
 
@@ -53,11 +53,14 @@ export type LinkLookup =
 
 export async function resolveReviewLink(token: string): Promise<LinkLookup> {
   if (!/^[A-Za-z0-9_-]{30,80}$/.test(token)) return { ok: false, reason: "not_found" };
-  const link = await db.query.reviewLinks.findFirst({ where: eq(reviewLinks.tokenHash, sha256(token)) });
+  // No session here: RLS lets the holder of the token read just this link row…
+  const hash = sha256(token);
+  const link = await withDbContext({ reviewToken: hash }, () => db.query.reviewLinks.findFirst({ where: eq(reviewLinks.tokenHash, hash) }));
   if (!link) return { ok: false, reason: "not_found" };
   if (link.revokedAt) return { ok: false, reason: "revoked" };
   if (link.expiresAt <= new Date()) return { ok: false, reason: "expired" };
-  const project = await db.query.projects.findFirst({ where: eq(projects.id, link.projectId) });
+  // …and then everything runs in the link's agency context (callers use withDbContext too).
+  const project = await withDbContext({ orgId: link.organizationId }, () => db.query.projects.findFirst({ where: eq(projects.id, link.projectId) }));
   if (!project || project.organizationId !== link.organizationId) return { ok: false, reason: "not_found" };
   return { ok: true, link, project };
 }
