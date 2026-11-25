@@ -570,6 +570,13 @@ export async function promoteToLive({ projectId }: { projectId: string }): Promi
     if (process.env.ACF_PRO_KEY) {
       await wp(live.containerName, ["config", "set", "ACF_PRO_LICENSE", process.env.ACF_PRO_KEY, "--type=constant"], { secrets: [process.env.ACF_PRO_KEY] });
     }
+    // The copied database carries staging's WordPress logins (and any pending one-click login
+    // links): sign everyone out of live so staging sessions never count there.
+    await setStep(live.id, "Signing out copied logins");
+    await wp(live.containerName, [
+      "eval",
+      "WP_Session_Tokens::destroy_all_for_all_users(); global $wpdb; $wpdb->query(\"DELETE FROM {$wpdb->options} WHERE option_name LIKE '\\\\_transient\\\\_%acfb\\\\_login\\\\_%'\");",
+    ]);
     await wp(live.containerName, ["option", "update", "blog_public", "1"]);
     await wp(live.containerName, ["rewrite", "flush", "--hard"]);
     await wp(live.containerName, ["cache", "flush"]).catch(() => undefined);
