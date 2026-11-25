@@ -1,13 +1,13 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ChevronLeft } from "lucide-react";
-import { agentActions, agentSessions, db, desc, eq, inArray, user } from "@acfb/db";
+import { agentActions, agentSessions, db, desc, eq, inArray, siteEnvironments, sites, user } from "@acfb/db";
 import { isAdmin } from "@acfb/shared";
 import { PageHeader, StatusBadge } from "@/components/ui";
 import { getAccessibleProject, requireStaff } from "@/lib/session";
 import { AgentWorkspace, type SessionView } from "./workspace";
 
-export const metadata = { title: "AI agent" };
+export const metadata = { title: "Edit site with AI" };
 
 export default async function AgentPage({ params, searchParams }: PageProps<"/admin/projects/[id]/agent">) {
   const u = await requireStaff();
@@ -27,6 +27,10 @@ export default async function AgentPage({ params, searchParams }: PageProps<"/ad
   const actions = selected
     ? await db.select().from(agentActions).where(inArray(agentActions.sessionId, [selected.s.id])).orderBy(agentActions.seq)
     : [];
+  const site = await db.query.sites.findFirst({ where: eq(sites.projectId, p.id) });
+  const envs = site ? await db.query.siteEnvironments.findMany({ where: eq(siteEnvironments.siteId, site.id) }) : [];
+  const staging = envs.find((e) => e.name === "staging");
+  const live = envs.find((e) => e.name === "live");
   const file = (key?: string) => (key ? `/api/projects/${p.id}/files?key=${encodeURIComponent(key)}` : undefined);
 
   const view = (r: (typeof rows)[number]): SessionView => ({
@@ -48,11 +52,17 @@ export default async function AgentPage({ params, searchParams }: PageProps<"/ad
       <Link href={`/admin/projects/${p.id}`} className="mb-4 inline-flex items-center gap-1 text-sm text-muted hover:text-foreground">
         <ChevronLeft size={14} /> {p.name}
       </Link>
-      <PageHeader title="AI agent" subtitle="Describe a change in plain language. The agent edits the staging site; you approve or discard." actions={<StatusBadge status={p.status} />} />
+      <PageHeader
+        title="Edit site with AI"
+        subtitle="Change the built website in plain words. The AI edits the staging copy, you check it, then keep it or undo it. The live site only changes when you publish."
+        actions={<StatusBadge status={p.status} />}
+      />
       <AgentWorkspace
         projectId={p.id}
         canEdit={isAdmin(u.role)}
         projectStatus={p.status}
+        stagingUrl={staging?.url ?? null}
+        live={live ? { url: live.url, sameAsStaging: live.designId === staging?.designId } : null}
         sessions={rows.map((r) => ({ id: r.s.id, request: r.s.request, status: r.s.status, createdAt: r.s.createdAt.toISOString() }))}
         selected={selected ? view(selected) : null}
         actions={actions.map((a) => ({ seq: a.seq, tool: a.tool, ok: a.ok, ms: a.durationMs, output: JSON.stringify(a.output).slice(0, 200) }))}

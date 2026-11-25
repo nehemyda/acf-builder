@@ -247,6 +247,39 @@ export async function executeAgentPlan(
   return { spec: v.spec, ops: done, issues: v.issues, usage: ai.usage };
 }
 
+const ROLE_NAMES: Record<string, string> = {
+  hero: "Hero",
+  intro: "Intro",
+  proof: "Reviews & proof",
+  offer: "Services / offer",
+  story: "Story",
+  people: "Team",
+  gallery: "Gallery",
+  process: "How it works",
+  reassurance: "Reassurance",
+  action: "Call to action",
+  contact: "Contact",
+  other: "Section",
+};
+const NODE_NAMES: Record<string, string> = { heading: "Heading", text: "Text", button: "Button", image: "Photo", badge: "Badge", quote: "Quote", label: "Label", list: "List" };
+const KEY_NAMES: Record<string, string> = { text: "text", href: "link", assetId: "photo", alt: "photo description", variant: "style", background: "background", color: "colour" };
+
+/** "Designed section" → its role ("Hero", "Contact"…); other sections keep their type name. */
+function sectionName(s: { type: string; fields: unknown }): string {
+  const role = s.type === "composed" ? (s.fields as { role?: string })?.role : undefined;
+  return role ? (ROLE_NAMES[role] ?? "Section") : SECTION_LABELS[s.type as keyof typeof SECTION_LABELS];
+}
+
+/** One step of a change path in words: array items by their type ("Heading", "Button 2"), keys by name. */
+function partLabel(key: string, value: unknown, inArray: boolean): string {
+  if (key === "nodes") return "";
+  if (inArray) {
+    const t = value && typeof value === "object" ? ((value as { type?: string }).type ?? null) : null;
+    return t ? (NODE_NAMES[t] ?? t[0]!.toUpperCase() + t.slice(1)) : `item ${Number(key) + 1}`;
+  }
+  return KEY_NAMES[key] ?? key.replace(/_/g, " ");
+}
+
 /** Human-readable field-level diff between two specs. */
 export function diffSpecs(a: DesignSpec, b: DesignSpec): SpecChange[] {
   const out: SpecChange[] = [];
@@ -262,7 +295,12 @@ export function diffSpecs(a: DesignSpec, b: DesignSpec): SpecChange[] {
       return;
     }
     const keys = new Set([...Object.keys(x as object), ...Object.keys(y as object)]);
-    for (const k of keys) walk((x as Record<string, unknown>)[k], (y as Record<string, unknown>)[k], `${path}.${k}`, `${label} › ${k}`);
+    for (const k of keys) {
+      const xv = (x as Record<string, unknown>)[k];
+      const yv = (y as Record<string, unknown>)[k];
+      const part = partLabel(k, xv ?? yv, Array.isArray(x));
+      walk(xv, yv, `${path}.${k}`, part ? `${label} › ${part}` : label);
+    }
   };
   walk(a.tokens, b.tokens, "tokens", "Theme");
   walk(a.global.header, b.global.header, "global.header", "Header");
@@ -272,12 +310,12 @@ export function diffSpecs(a: DesignSpec, b: DesignSpec): SpecChange[] {
     if (!pa) continue;
     for (const sb of pb.sections) {
       const sa = pa.sections.find((s) => s.id === sb.id);
-      const name = `${pb.title} › ${SECTION_LABELS[sb.type]}`;
+      const name = `${pb.title} › ${sectionName(sb)}`;
       if (!sa) out.push({ path: `pages.${pb.slug}.${sb.id}`, label: `${name} (new section)`, before: null, after: sb.fields });
       else walk({ variant: sa.variant, background: sa.background, ...sa.fields }, { variant: sb.variant, background: sb.background, ...sb.fields }, `pages.${pb.slug}.${sb.id}`, name);
     }
     for (const sa of pa.sections) {
-      if (!pb.sections.some((s) => s.id === sa.id)) out.push({ path: `pages.${pb.slug}.${sa.id}`, label: `${pb.title} › ${SECTION_LABELS[sa.type]} (removed)`, before: sa.fields, after: null });
+      if (!pb.sections.some((s) => s.id === sa.id)) out.push({ path: `pages.${pb.slug}.${sa.id}`, label: `${pb.title} › ${sectionName(sa)} (removed)`, before: sa.fields, after: null });
     }
   }
   return out;
