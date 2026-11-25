@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "usage": "tsx --env-file=../../.env scripts/usage-report.mts",
     "dev": "tsx watch --include \"./src/**/*.ts\" --include \"../../packages/shared/src/**/*.ts\" --env-file=../../.env src/worker.ts",
     "start": "tsx --env-file=../../.env src/worker.ts",
     "typecheck": "tsc --noEmit"

@@ -36,12 +36,15 @@ Client photos you may use as "img" (id): ${ctx.photos.length ? ctx.photos.join("
 Site links: ${ctx.links.join(", ")}
 
 Based on the above, return the full revised section (same node ids where nodes are unchanged).`;
+  // Photos already placed in this section (client or stock) stay valid ids, so a revision keeps them.
+  const known = new Set(ctx.photoIds);
+  for (const n of fields.nodes) if (n.image?.assetId) known.add(n.image.assetId);
   let problems: string[] = [];
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const raw = await ai.json(knowledge("section"), `${attempt === 0 ? prompt : `${prompt}\n\nYour previous attempt was invalid:\n${problems.map((p) => `- ${p}`).join("\n")}`}\n\n${OUTPUT_FORMAT}`);
       const wire = parseWire(raw);
-      const r = normalizeComposed(wire, fields.role, ctx.photoIds);
+      const r = normalizeComposed(wire, fields.role, known);
       if (r.ok && r.fields) return { fields: r.fields, problems: r.issues.map((i) => i.message) };
       problems = r.issues.filter((i) => i.level === "error").map((i) => `${i.node ?? ""} ${i.message}`.trim());
     } catch (e) {

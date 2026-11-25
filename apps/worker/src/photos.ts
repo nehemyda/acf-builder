@@ -157,13 +157,21 @@ export function placeholderRefs(spec: DesignSpec): ImageRef[] {
  * Fills placeholder images in place (mutates `spec`). Same query → different
  * photos where possible. Returns how many were filled and the provider used.
  */
-export async function fillStockPhotos(spec: DesignSpec, projectId: string, max = 24): Promise<{ filled: number; failed: number; provider: string | null; errors: string[] }> {
+export async function fillStockPhotos(spec: DesignSpec, projectId: string, max = 40): Promise<{ filled: number; failed: number; provider: string | null; errors: string[] }> {
   const errors: string[] = [];
   if (!process.env.UNSPLASH_ACCESS_KEY && !process.env.PEXELS_API_KEY && process.env.STOCK_PHOTOS_OPENVERSE !== "1") {
     return { filled: 0, failed: placeholderRefs(spec).length, provider: null, errors: [NO_PROVIDER] };
   }
   const project = await db.query.projects.findFirst({ where: eq(projects.id, projectId) });
   if (!project) throw new Error("Project not found");
+  // A query that is really one of this project's photo ids (an older revision bug) points back at that photo.
+  const own = new Set((await db.select({ id: assets.id }).from(assets).where(eq(assets.projectId, project.id))).map((a) => a.id));
+  for (const ref of placeholderRefs(spec)) {
+    if (own.has(ref.query!.trim())) {
+      ref.assetId = ref.query!.trim();
+      delete ref.query;
+    }
+  }
   const refs = placeholderRefs(spec).slice(0, max);
   const used = new Set<string>();
   const cache = new Map<string, Found[]>();

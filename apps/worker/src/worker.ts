@@ -24,6 +24,12 @@ const wrapped = Object.fromEntries(
   Object.entries(activities).map(([name, fn]) => [name, typeof fn === "function" ? withHeartbeat(fn as (...a: unknown[]) => Promise<unknown>) : fn]),
 );
 
+// A library's stray promise (e.g. Lighthouse polling a page that already closed) must not kill
+// the whole worker: every in-flight project would stall until someone restarts it.
+process.on("unhandledRejection", (reason) => {
+  console.error("[worker] unhandled rejection (ignored):", reason instanceof Error ? reason.message : reason);
+});
+
 const connection = await NativeConnection.connect({ address: process.env.TEMPORAL_ADDRESS ?? "localhost:7233" });
 
 const worker = await Worker.create({

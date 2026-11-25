@@ -177,6 +177,26 @@ export async function designWorkflow(job: DesignJob): Promise<CreateDesignResult
   return res;
 }
 
+/**
+ * Runs a child workflow; if it fails outright (e.g. an activity timed out while the worker was
+ * down), returns { ok: false, error } so the project moves to a *_failed status an Admin can
+ * retry, instead of the whole project workflow failing and the project hanging mid-status.
+ */
+async function childOrFail<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (e) {
+    if (!wf.patched("child-failure-to-status")) throw e;
+    let err = e as { message?: string; cause?: unknown } | undefined;
+    let msg = err?.message ?? "Step failed";
+    while (err?.cause) {
+      err = err.cause as typeof err;
+      if (err?.message) msg = err.message;
+    }
+    return { ok: false, error: msg } as T;
+  }
+}
+
 /* ---------------- Project workflow ---------------- */
 
 type Job = { kind: "system"; req: TransitionRequest } | { kind: "design"; job: DesignJob } | { kind: "provision" } | { kind: "build" } | { kind: "qa"; actorId: string | null } | { kind: "launch"; actorId: string | null };
@@ -286,21 +306,21 @@ export async function projectWorkflow({ projectId }: { projectId: string }): Pro
       continue;
     }
     if (job.kind === "provision") {
-      const res = await wf.executeChild(provisionSiteWorkflow, { args: [{ projectId }], workflowId: `provision-${projectId}-${wf.uuid4()}` });
+      const res = await childOrFail(() => wf.executeChild(provisionSiteWorkflow, { args: [{ projectId }], workflowId: `provision-${projectId}-${wf.uuid4()}` }));
       if (status === "provisioning") {
         await transition(res.ok ? { to: "building", ...SYS, meta: { envId: res.envId } } : { to: "build_failed", ...SYS, reason: res.error, meta: { error: res.error, step: "provisioning" } });
       }
       continue;
     }
     if (job.kind === "launch") {
-      const res = await wf.executeChild(launchSiteWorkflow, { args: [{ projectId, actorId: job.actorId }], workflowId: `launch-${projectId}-${wf.uuid4()}` });
+      const res = await childOrFail(() => wf.executeChild(launchSiteWorkflow, { args: [{ projectId, actorId: job.actorId }], workflowId: `launch-${projectId}-${wf.uuid4()}` }));
       if (status === "launching") {
         await transition(res.ok ? { to: "live", ...SYS, meta: { liveEnvId: res.envId } } : { to: "ready_for_launch", ...SYS, reason: res.error, meta: { error: res.error } });
       }
       continue;
     }
     if (job.kind === "qa") {
-      const res = await wf.executeChild(qaWorkflow, { args: [{ projectId, actorId: job.actorId }], workflowId: `qa-${projectId}-${wf.uuid4()}` });
+      const res = await childOrFail(() => wf.executeChild(qaWorkflow, { args: [{ projectId, actorId: job.actorId }], workflowId: `qa-${projectId}-${wf.uuid4()}` }));
       if (status === "qa") {
         await transition(
           res.ok && res.passed
@@ -313,17 +333,19 @@ export async function projectWorkflow({ projectId }: { projectId: string }): Pro
     if (job.kind === "build") {
       const designId = await site.latestDesignForBuild({ projectId });
       const { envId } = await site.ensureSite({ projectId });
-      const res = await wf.executeChild(buildSiteWorkflow, { args: [{ projectId, envId, designId }], workflowId: `build-${projectId}-${wf.uuid4()}` });
+      const res = await childOrFail(() => wf.executeChild(buildSiteWorkflow, { args: [{ projectId, envId, designId }], workflowId: `build-${projectId}-${wf.uuid4()}` }));
       if (status === "building") {
         // QA (Phase 4) runs from the "qa" status.
         await transition(res.ok ? { to: "qa", ...SYS, meta: { envId, designId } } : { to: "build_failed", ...SYS, reason: res.error, meta: { error: res.error, step: "building" } });
       }
       continue;
     }
-    const res = await wf.executeChild(designWorkflow, {
-      args: [job.job],
-      workflowId: `design-${projectId}-${wf.uuid4()}`,
-    });
+    const res = await childOrFail(() =>
+      wf.executeChild(designWorkflow, {
+        args: [job.job],
+        workflowId: `design-${projectId}-${wf.uuid4()}`,
+      }),
+    );
     // Only move on if nobody changed the status meanwhile (e.g. put on hold).
     if (status === "design_generating") {
       await transition(

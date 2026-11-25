@@ -185,17 +185,32 @@ export async function runQaChecks({ runId }: { runId: string }): Promise<{ passe
     /* 5. Lighthouse (mobile), every page */
     for (const p of pages) {
       await step(runId, `Lighthouse: ${p.title}`);
-      const r = await lighthouse(`${env.url}${p.path}`, {
-        port: debugPort,
-        output: "json",
-        logLevel: "error",
-        onlyCategories: ["performance", "accessibility", "best-practices", "seo"],
-        formFactor: "mobile",
-        screenEmulation: { mobile: true, width: 375, height: 812, deviceScaleFactor: 2, disabled: false },
-        throttlingMethod: "simulate",
-      });
+      const run = () =>
+        lighthouse(`${env.url}${p.path}`, {
+          port: debugPort,
+          output: "json",
+          logLevel: "error",
+          onlyCategories: ["performance", "accessibility", "best-practices", "seo"],
+          formFactor: "mobile",
+          screenEmulation: { mobile: true, width: 375, height: 812, deviceScaleFactor: 2, disabled: false },
+          throttlingMethod: "simulate",
+        });
+      // Lighthouse sometimes loses its page ("Session closed"): retry once, then report a warning
+      // instead of failing the whole QA run.
+      let r: Awaited<ReturnType<typeof run>> | undefined;
+      let lhError = "";
+      for (let attempt = 0; attempt < 2 && !r?.lhr; attempt++) {
+        try {
+          r = await run();
+        } catch (e) {
+          lhError = (e as Error).message.slice(0, 160);
+        }
+      }
       const lhr = r?.lhr;
-      if (!lhr) continue;
+      if (!lhr) {
+        add({ category: "performance", page: p.slug, viewport: 375, level: "warning", title: "Lighthouse could not run", detail: lhError || "No report" });
+        continue;
+      }
       for (const [k, c] of Object.entries(lhr.categories)) (scores[k] ??= []).push(Math.round((c.score ?? 0) * 100));
       const perf = Math.round((lhr.categories.performance?.score ?? 0) * 100);
       add({

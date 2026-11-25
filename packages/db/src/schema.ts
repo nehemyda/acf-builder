@@ -319,6 +319,15 @@ export interface DesignIssue {
   message: string;
 }
 
+export interface AiUsageStep {
+  model: string;
+  inputTokens: number;
+  /** Includes Gemini's thinking tokens (billed as output). */
+  outputTokens: number;
+  calls: number;
+  durationMs: number;
+}
+
 export interface AiUsage {
   provider: string;
   model: string;
@@ -326,6 +335,8 @@ export interface AiUsage {
   outputTokens?: number;
   durationMs: number;
   calls: number;
+  /** Per step ("design", "review", "revision"…), for the usage report. */
+  steps?: Record<string, AiUsageStep>;
 }
 
 /** Immutable design versions (full Design Spec per row). */

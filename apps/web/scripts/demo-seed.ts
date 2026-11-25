@@ -3,7 +3,7 @@
  * FICTIONAL restaurant — end to end through the real pipeline and stops at
  * "Ready for launch". Safe to re-run: skips if the project exists.
  *
- * Run (with pnpm infra:up, pnpm temporal and pnpm dev running): pnpm demo:seed [goldenfork|harborpine]
+ * Run (with pnpm infra:up, pnpm temporal and pnpm dev running): pnpm demo:seed [goldenfork|harborpine|emberoak]
  * Takes ~8–12 minutes (AI design, WordPress build, QA).
  */
 import { Client, Connection } from "@temporalio/client";
@@ -131,9 +131,73 @@ const HARBOR_PINE: Answers = {
   "law.languages": ["English", "French"],
 };
 
+/** A third FICTIONAL client: a specialty coffee roastery & café (bold, modern — far from the law firm). */
+const EMBER_OAK_CLIENT = { business: "Ember & Oak Coffee Roasters", contact: "Noa Fischer (demo)", email: "emberoak@acfb.localhost", password: "Demo-Ember-2026", industry: "restaurant" };
+
+const EMBER_OAK: Answers = {
+  "business.name": "Ember & Oak Coffee Roasters",
+  "business.industry": "restaurant",
+  "business.tagline": { value: "", aiWrite: true },
+  "business.about": {
+    value:
+      "A small-batch coffee roastery and café in Denver's RiNo district, opened in 2019 in a converted brick garage. We roast twice a week on a 15 kg drum roaster in full view of the bar, buy green coffee directly from four farms, and serve espresso, slow pour-overs and fresh pastries from a neighbourhood bakery. Saturday mornings we run free cupping sessions.",
+    aiWrite: false,
+  },
+  "business.founded": 2019,
+  "business.phone": "(303) 555-0167",
+  "business.email": "hello@emberoak.test",
+  "business.address": "2735 Larimer St\nDenver, CO 80205",
+  "business.hours": {
+    mon: { open: "07:00", close: "16:00" },
+    tue: { open: "07:00", close: "16:00" },
+    wed: { open: "07:00", close: "16:00" },
+    thu: { open: "07:00", close: "16:00" },
+    fri: { open: "07:00", close: "17:00" },
+    sat: { open: "08:00", close: "17:00" },
+    sun: { open: "08:00", close: "14:00" },
+  },
+  "business.serviceArea": "RiNo, Denver",
+  "brand.colors": ["#c2410c", "#1c1917"],
+  "brand.style": ["modern", "bold", "natural"],
+  "goals.main": "visit_location",
+  "goals.audience": { value: "Coffee lovers, remote workers and neighbours in RiNo who care where their beans come from.", aiWrite: false },
+  "goals.usps": ["Roasted on site twice a week", "Direct trade with four farms", "Free Saturday cupping sessions", "Fresh pastries from a local bakery"],
+  "pages.selected": ["home", "menu", "about", "gallery", "contact"],
+  "content.team": [
+    { name: "Noa Fischer", role: "Founder & head roaster", bio: "Noa roasts every batch and visits our partner farms each harvest." },
+    { name: "Mateo Ruiz", role: "Café manager", bio: "Mateo runs the bar and trains every barista." },
+  ],
+  "content.testimonials": [
+    { quote: "The Ethiopian pour-over is the best cup in Denver. You can smell the roaster from the street.", name: "Alicia P.", source: "Google", rating: 5 },
+    { quote: "Great place to work for a morning — fast wifi, friendly baristas, perfect flat white.", name: "Ben T.", source: "Yelp", rating: 5 },
+  ],
+  "content.faqs": [
+    { question: "Can I buy beans to take home?", answer: "Yes — every coffee we serve is for sale in 250 g and 1 kg bags, roasted that week." },
+    { question: "Do you have oat milk?", answer: "Yes, oat and almond milk at no extra charge." },
+    { question: "When is the free cupping?", answer: "Saturdays at 10am. No booking needed." },
+  ],
+  "restaurant.cuisine": "Specialty coffee & pastries",
+  "restaurant.priceRange": "$",
+  "restaurant.dietary": ["vegan", "dairy_free"],
+  "restaurant.events": true,
+  "restaurant.eventsDetails": "The café can be booked after hours for up to 30 guests — team mornings, latte-art classes and launches.",
+  "restaurant.menuItems": [
+    { category: "Espresso", name: "Espresso", description: "House blend, chocolate and stone fruit", price: "$3.50" },
+    { category: "Espresso", name: "Flat white", description: "Double ristretto, silky milk", price: "$4.75" },
+    { category: "Espresso", name: "Cortado", description: "Equal parts espresso and milk", price: "$4.25" },
+    { category: "Slow bar", name: "Pour-over", description: "Single origin of the week, V60", price: "$6" },
+    { category: "Slow bar", name: "Cold brew", description: "Steeped 18 hours, served on ice", price: "$5" },
+    { category: "Pastries", name: "Cardamom bun", description: "Baked this morning nearby", price: "$4.50", tags: "vegetarian" },
+    { category: "Pastries", name: "Almond croissant", description: "Twice-baked, toasted almonds", price: "$5", tags: "vegetarian" },
+    { category: "Beans to go", name: "Huila, Colombia", description: "250 g — red apple, panela, cocoa", price: "$19" },
+  ],
+  "extras.social": [{ platform: "instagram", url: "https://instagram.com/" }],
+};
+
 const CLIENTS = {
   goldenfork: { client: GOLDEN_FORK_CLIENT, answers: GOLDEN_FORK },
   harborpine: { client: HARBOR_PINE_CLIENT, answers: HARBOR_PINE },
+  emberoak: { client: EMBER_OAK_CLIENT, answers: EMBER_OAK },
 } as const;
 const which = (process.argv[2] ?? "goldenfork") as keyof typeof CLIENTS;
 if (!(which in CLIENTS)) throw new Error(`Unknown demo client "${which}" (${Object.keys(CLIENTS).join(", ")})`);

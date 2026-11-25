@@ -49,8 +49,37 @@ export interface CreateDesignInput {
 
 export type CreateDesignResult = { ok: true; designId: string; usedAi: boolean } | { ok: false; error: string; designId?: string };
 
-function toUsage(u: AiUsageTotals): AiUsage {
-  return { provider: u.provider, model: u.model, inputTokens: u.inputTokens, outputTokens: u.outputTokens, durationMs: u.durationMs, calls: u.calls };
+function toUsage(u: AiUsageTotals, step = "design"): AiUsage {
+  return {
+    provider: u.provider,
+    model: u.model,
+    inputTokens: u.inputTokens,
+    outputTokens: u.outputTokens,
+    durationMs: u.durationMs,
+    calls: u.calls,
+    steps: { [step]: { model: u.model, inputTokens: u.inputTokens, outputTokens: u.outputTokens, calls: u.calls, durationMs: u.durationMs } },
+  };
+}
+
+/** Adds a later step's usage (e.g. the visual review) to a design's recorded usage. */
+export function addUsage(base: AiUsage | null | undefined, step: string, ...parts: AiUsageTotals[]): AiUsage {
+  const s = parts.reduce(
+    (t, u) => ({ model: t.model || u.model, inputTokens: t.inputTokens + u.inputTokens, outputTokens: t.outputTokens + u.outputTokens, calls: t.calls + u.calls, durationMs: Math.max(t.durationMs, u.durationMs) }),
+    { model: "", inputTokens: 0, outputTokens: 0, calls: 0, durationMs: 0 },
+  );
+  const prev = base?.steps?.[step];
+  const merged = prev
+    ? { model: prev.model, inputTokens: prev.inputTokens + s.inputTokens, outputTokens: prev.outputTokens + s.outputTokens, calls: prev.calls + s.calls, durationMs: prev.durationMs + s.durationMs }
+    : s;
+  return {
+    provider: base?.provider ?? "google",
+    model: base?.model ?? s.model,
+    inputTokens: (base?.inputTokens ?? 0) + s.inputTokens,
+    outputTokens: (base?.outputTokens ?? 0) + s.outputTokens,
+    durationMs: (base?.durationMs ?? 0) + s.durationMs,
+    calls: (base?.calls ?? 0) + s.calls,
+    steps: { ...(base?.steps ?? {}), [step]: merged },
+  };
 }
 
 export async function createDesignVersion(input: CreateDesignInput): Promise<CreateDesignResult> {
@@ -88,7 +117,7 @@ export async function createDesignVersion(input: CreateDesignInput): Promise<Cre
       const res = await reviseDesignWithAI(prev.spec, open.map((c) => ({ pageSlug: c.pageSlug, sectionId: c.sectionId, note: c.body })), brief);
       spec = res.spec;
       issues = [...res.issues, ...res.summary.map((s) => ({ level: "warning" as const, path: "revision", message: s }))];
-      usage = toUsage(res.usage);
+      usage = toUsage(res.usage, "revision");
       await db
         .update(designComments)
         .set({ resolvedAt: new Date(), resolvedInDesignId: row.id })
@@ -226,9 +255,7 @@ export async function selfReviewDesign({ designId, loop }: { designId: string; l
     return { changed: false };
   }
   const fixed = await reviseDesignWithAI(d.spec, review.notes, brief, { fast: true });
-  const usage = d.aiUsage
-    ? { ...d.aiUsage, calls: d.aiUsage.calls + review.usage.calls + fixed.usage.calls, inputTokens: (d.aiUsage.inputTokens ?? 0) + review.usage.inputTokens + fixed.usage.inputTokens, outputTokens: (d.aiUsage.outputTokens ?? 0) + review.usage.outputTokens + fixed.usage.outputTokens }
-    : toUsage(review.usage);
+  const usage = addUsage(d.aiUsage, "review", review.usage, fixed.usage);
   await db
     .update(designs)
     .set({

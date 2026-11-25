@@ -14,6 +14,7 @@ import {
   reviseComposed,
   Session,
   weakest,
+  type AiUsageTotals,
   type CheckResult,
   type SectionShots,
 } from "@acfb/ai";
@@ -21,6 +22,7 @@ import { validateSpec, type DesignSpec, type Section } from "@acfb/design-spec";
 import type { Answers } from "@acfb/industries";
 import { signPreviewToken } from "@acfb/shared/sign";
 import { and, db, designs, desc, eq, formSubmissions } from "@acfb/db";
+import { addUsage } from "./design-activities";
 
 const APP_URL = process.env.APP_URL ?? "http://localhost:3000";
 const MAX_ROUNDS = 2;
@@ -137,8 +139,13 @@ export async function critiqueDesignV2({ designId, loop }: { designId: string; l
   });
   await db
     .update(designs)
-    .set({ selfReview: { loops: loop, fixed: r.fixed.slice(-40), remaining: r.remaining.slice(0, 30) } })
+    .set({ selfReview: { loops: loop, fixed: r.fixed.slice(-40), remaining: r.remaining.slice(0, 30) }, aiUsage: addUsage(d.aiUsage, "review", ...r.usage) })
     .where(eq(designs.id, designId));
+  // Revisions can add new images: fill them now (photos were filled before the review).
+  if (r.changed) {
+    const { fillDesignPhotos } = await import("./design-activities");
+    await fillDesignPhotos({ designId }).catch(() => undefined);
+  }
   return { changed: r.changed };
 }
 
@@ -154,7 +161,9 @@ export interface CritiqueRun {
 }
 
 /** The loop itself (works on any saved spec: a design row, or a lab file). */
-export async function critiqueSpec(run: CritiqueRun): Promise<{ changed: boolean; spec: DesignSpec; fixed: string[]; remaining: string[]; scores: Record<string, unknown> }> {
+export async function critiqueSpec(
+  run: CritiqueRun,
+): Promise<{ changed: boolean; spec: DesignSpec; fixed: string[]; remaining: string[]; scores: Record<string, unknown>; usage: AiUsageTotals[] }> {
   const { input, save } = run;
   const log = run.log ?? (() => {});
   const ai = new Session();
@@ -273,5 +282,5 @@ export async function critiqueSpec(run: CritiqueRun): Promise<{ changed: boolean
     await browser.close();
   }
 
-  return { changed, spec, fixed, remaining, scores };
+  return { changed, spec, fixed, remaining, scores, usage: [ai.usage, judge.usage] };
 }
