@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  AlertTriangle, Camera, Check, CheckCircle2, ChevronLeft, Circle, Copy, Eraser, FileText, Flag, Hammer, Highlighter, Link2, Loader2, Monitor, MessageSquarePlus, Paperclip, Pencil, PenLine, RefreshCw, Send, Smile, Trash2, Undo, X,
+  AlertTriangle, Camera, Check, ChevronRight, PanelRightClose, PanelRightOpen, CheckCircle2, ChevronLeft, Circle, Copy, Eraser, FileText, Flag, Hammer, Highlighter, Link2, Loader2, Monitor, MessageSquarePlus, Paperclip, Pencil, PenLine, RefreshCw, Send, Smile, Trash2, Undo, X,
   Smartphone, Sparkles, Tablet, Undo2, UserRound, Wand2,
 } from "lucide-react";
 import { DEVICE_LABELS, deviceForViewport, isAdmin, isStaff, STATUS_LABELS, type Device, type ProjectStatus, type Role } from "@acfb/shared";
@@ -26,6 +26,7 @@ export interface PreviewComment {
   author: string;
   createdAt: string;
   resolved: boolean;
+  markedDoneBy?: string | null;
   priority: "none" | "low" | "medium" | "high";
   edited: boolean;
   attachments: CommentAttachment[];
@@ -618,7 +619,9 @@ export function PreviewShell({ project, viewer, design, versions, comments, appl
     return () => clearTimeout(t);
   }, [undo]);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [tab, setTab] = useState<"comments" | "notes" | "versions">("comments");
+  const [tab, setTab] = useState<"comments" | "review" | "notes" | "versions">("comments");
+  // Wider sidebar on demand (comments with screenshots read better wide).
+  const [wide, setWide] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, start] = useTransition();
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -781,6 +784,20 @@ export function PreviewShell({ project, viewer, design, versions, comments, appl
       after?.();
       router.refresh();
     });
+
+  const nextStepText = (() => {
+    const s2 = project.status;
+    const pages = design?.pages.length ?? 0;
+    if (!project.isCurrent) return "Viewing an older version";
+    if (s2 === "design_generating") return "Generating a new version…";
+    if (s2 === "design_client_review" && staff && openCount > 0 && project.revisionRound >= project.revisionLimit)
+      return `Client review · no revision rounds left — grant one so the AI can apply ${openCount} comment${openCount === 1 ? "" : "s"}`;
+    if (s2 === "design_client_review") return clientCanDecide ? `${approved.size}/${pages} pages approved · approve or request changes` : `Waiting for the client · ${approved.size}/${pages} pages approved`;
+    if (s2 === "design_internal_review") return staff ? "Internal review · send to the client or regenerate" : "The team is preparing the next version";
+    if (s2 === "design_revision") return staff ? `Client asked for changes · apply ${openCount} comment${openCount === 1 ? "" : "s"} with AI` : "Your comments are being worked on";
+    if (s2 === "design_failed") return "Design generation failed";
+    return STATUS_LABELS[s2];
+  })();
 
   const backHref = staff ? `/admin/projects/${project.id}` : `/portal/projects/${project.id}`;
   const frameSrc = design ? `/render/${design.id}/${slug}?bridge=1${guest ? `&k=${encodeURIComponent(guest.renderKey)}` : ""}` : "about:blank";
@@ -962,41 +979,74 @@ export function PreviewShell({ project, viewer, design, versions, comments, appl
         </div>
 
         {/* Side panel */}
-        <aside className="flex w-[340px] shrink-0 flex-col border-l border-border bg-surface">
-          <div className="space-y-3 border-b border-border p-4">
-            <Actions
-              project={project}
-              design={design}
-              staff={staff}
-              admin={isAdmin(viewer.role)}
-              clientCanDecide={clientCanDecide}
-              slug={slug}
-              pageTitle={design?.pages.find((p) => p.slug === slug)?.title ?? slug}
-              approved={approved}
-              openCount={openCount}
-              busy={busy}
-              run={run}
-              api={api}
-              approvalRequired={approvalRequired}
-              gate={gate}
-            />
-            {error && <p className="text-sm text-danger">{error}</p>}
-          </div>
-          {staff && design && reviewLink !== undefined && <ReviewLinkBox projectId={project.id} link={reviewLink} status={project.status} />}
+        <aside className={cn("flex shrink-0 flex-col border-l border-border bg-surface transition-[width]", wide ? "w-[560px]" : "w-[380px]")}>
+          {/* Next step: always visible, opens the Review tab (approve / request changes / send). */}
+          <button
+            type="button"
+            onClick={() => setTab("review")}
+            className="flex items-center justify-between gap-2 border-b border-border bg-background px-4 py-2.5 text-left text-sm hover:bg-primary-soft/40"
+          >
+            <span className="line-clamp-2 min-w-0">{nextStepText}</span>
+            <span className="flex shrink-0 items-center gap-0.5 text-xs font-medium text-primary">
+              {tab === "review" ? "" : "Review"} <ChevronRight size={14} />
+            </span>
+          </button>
+          {error && (
+            <p role="alert" className="flex items-start justify-between gap-2 border-b border-danger/30 bg-danger/5 px-4 py-2 text-sm text-danger">
+              {error}
+              <button type="button" aria-label="Dismiss" onClick={() => setError(null)} className="cursor-pointer">
+                <X size={14} />
+              </button>
+            </p>
+          )}
 
-          <div className="flex border-b border-border text-sm">
-            {(["comments", ...(staff ? (["notes", "versions"] as const) : [])] as const).map((t) => (
+          <div className="flex items-center border-b border-border text-sm">
+            {(["comments", "review", ...(staff ? (["notes", "versions"] as const) : [])] as const).map((t) => (
               <button
                 key={t}
                 onClick={() => setTab(t)}
-                className={cn("flex-1 py-2 capitalize cursor-pointer", tab === t ? "border-b-2 border-primary font-medium text-primary" : "text-muted")}
+                className={cn("flex-1 cursor-pointer py-2 capitalize", tab === t ? "border-b-2 border-primary font-medium text-primary" : "text-muted")}
               >
-                {t === "comments" ? `Comments (${comments.length})` : t === "notes" ? "AI notes" : "Versions"}
+                {t === "comments" ? `Comments (${comments.length})` : t === "review" ? "Review" : t === "notes" ? "AI notes" : "Versions"}
               </button>
             ))}
+            <button
+              type="button"
+              title={wide ? "Narrower sidebar" : "Wider sidebar"}
+              aria-label={wide ? "Narrower sidebar" : "Wider sidebar"}
+              onClick={() => setWide((w) => !w)}
+              className="cursor-pointer px-3 py-2 text-muted hover:text-foreground"
+            >
+              {wide ? <PanelRightClose size={16} /> : <PanelRightOpen size={16} />}
+            </button>
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto p-4">
+            {tab === "review" && (
+              <div className="space-y-4">
+                <Actions
+                  project={project}
+                  design={design}
+                  staff={staff}
+                  admin={isAdmin(viewer.role)}
+                  clientCanDecide={clientCanDecide}
+                  slug={slug}
+                  pageTitle={design?.pages.find((p) => p.slug === slug)?.title ?? slug}
+                  approved={approved}
+                  openCount={openCount}
+                  busy={busy}
+                  run={run}
+                  api={api}
+                  approvalRequired={approvalRequired}
+                  gate={gate}
+                />
+                {staff && design && reviewLink !== undefined && (
+                  <div className="-mx-4 border-t border-border">
+                    <ReviewLinkBox projectId={project.id} link={reviewLink} status={project.status} />
+                  </div>
+                )}
+              </div>
+            )}
             {tab === "comments" && (
               <div className="space-y-3">
                 {appliedChanges.length > 0 && (
@@ -1100,7 +1150,11 @@ export function PreviewShell({ project, viewer, design, versions, comments, appl
                         )}
                         {c.anchor && <DeviceTag device={commentDevice(c)} active={commentDevice(c) === device} />}
                       </span>
-                      {c.resolved && <Badge tone="success">Resolved</Badge>}
+                      {c.resolved && (
+                        <Badge tone={c.markedDoneBy ? "neutral" : "success"} title={c.markedDoneBy ? "Marked done by hand — no change was made to the design." : undefined}>
+                          {c.markedDoneBy ? `Marked done · ${c.markedDoneBy}` : "Resolved"}
+                        </Badge>
+                      )}
                     </div>
                     {editingId === c.id ? (
                       <div onClick={(e) => e.stopPropagation()}>
@@ -1216,12 +1270,13 @@ export function PreviewShell({ project, viewer, design, versions, comments, appl
                     {staff && project.isCurrent && (
                       <button
                         className="mt-2 flex items-center gap-1 text-xs text-muted hover:text-foreground cursor-pointer"
+                        title={c.resolved ? "Open it again (the AI will work on it on the next revision)" : "Mark as done without changing the design. Done comments are skipped by the AI."}
                         onClick={(e) => {
                           e.stopPropagation();
                           run(() => resolveComment(project.id, c.id, !c.resolved));
                         }}
                       >
-                        {c.resolved ? <Undo2 size={12} /> : <Check size={12} />} {c.resolved ? "Reopen" : "Resolve"}
+                        {c.resolved ? <Undo2 size={12} /> : <Check size={12} />} {c.resolved ? "Reopen" : "Mark as done (no change)"}
                       </button>
                     )}
                   </div>

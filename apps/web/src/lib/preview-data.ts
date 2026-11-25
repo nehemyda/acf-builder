@@ -1,5 +1,5 @@
 import "server-only";
-import { and, db, designComments, eq, isNull, user } from "@acfb/db";
+import { and, db, designComments, eq, inArray, isNull, user } from "@acfb/db";
 import type { PreviewComment } from "@/app/preview/[projectId]/shell";
 
 /** Who is looking — decides which comments they may edit, move or delete. */
@@ -13,6 +13,9 @@ export async function loadPreviewComments(designId: string, viewer: CommentViewe
     .leftJoin(user, eq(user.id, designComments.authorId))
     .where(and(eq(designComments.designId, designId), isNull(designComments.deletedAt)))
     .orderBy(designComments.createdAt);
+  // Names of team members who marked comments done by hand.
+  const resolverIds = [...new Set(rows.map((r) => r.c.resolvedBy).filter((x): x is string => Boolean(x)))];
+  const resolvers = resolverIds.length ? await db.select({ id: user.id, name: user.name }).from(user).where(inArray(user.id, resolverIds)) : [];
   return rows.map(({ c, author }) => {
     const mine =
       "userId" in viewer
@@ -27,6 +30,8 @@ export async function loadPreviewComments(designId: string, viewer: CommentViewe
       author: author ?? (c.guestName ? `${c.guestName} (via link)` : "Guest"),
       createdAt: c.createdAt.toISOString(),
       resolved: Boolean(c.resolvedAt),
+      /** Marked done by hand (no design change) — who did it. */
+      markedDoneBy: c.resolvedAt && c.resolvedBy ? (resolvers.find((r) => r.id === c.resolvedBy)?.name ?? "the team") : null,
       priority: c.priority,
       edited: Boolean(c.editedAt),
       attachments: c.attachments ?? [],

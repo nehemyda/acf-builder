@@ -431,6 +431,8 @@ export const designComments = pgTable(
     round: integer("round").notNull().default(0),
     resolvedAt: timestamp("resolved_at", { withTimezone: true }),
     resolvedInDesignId: uuid("resolved_in_design_id"),
+    /** Set when someone on the team marked it done by hand ("Mark as done": no design change). */
+    resolvedBy: text("resolved_by").references(() => user.id),
     /** markup.io-style priority; the AI applies high-priority comments first. */
     priority: commentPriorityEnum("priority").notNull().default("none"),
     /** Files attached to the comment (assets, tag "comment"). Images also go to the AI. */

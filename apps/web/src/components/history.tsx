@@ -33,7 +33,7 @@ export function describeAudit(action: string, after: unknown, meta: unknown): st
     return `Kept ${n} edit${n === 1 ? "" : "s"} made in WordPress (design v${a?.version ?? "?"})${n ? `: ${a!.changes!.slice(0, 3).map((c) => c.replace(/^\w+: /, "")).join("; ")}${n > 3 ? "…" : ""}` : ""}`;
   }
   if (action.startsWith("comment.")) {
-    const verb = { "comment.edited": "edited", "comment.moved": "moved", "comment.deleted": "deleted", "comment.restored": "restored" }[action] ?? "changed";
+    const verb = { "comment.edited": "edited", "comment.moved": "moved", "comment.deleted": "deleted", "comment.restored": "restored", "comment.marked_done": "marked done by hand (no design change)", "comment.reopened": "reopened" }[action] ?? "changed";
     return `Design comment ${verb}`;
   }
   if (action === "review_link.created") return "Client review link created";

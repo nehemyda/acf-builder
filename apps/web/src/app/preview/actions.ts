@@ -77,11 +77,24 @@ export async function changeComment(projectId: string, commentId: string, op: Co
 export async function resolveComment(projectId: string, commentId: string, resolved: boolean): Promise<Result> {
   try {
     const { u, p } = await ctx(projectId);
-    if (!isStaff(u.role)) return { ok: false, error: "Only the agency team can resolve comments." };
-    await db
+    if (!isStaff(u.role)) return { ok: false, error: "Only the agency team can mark comments done." };
+    // "Mark as done" by hand: no design change is made (the AI only works on open comments).
+    const [row] = await db
       .update(designComments)
-      .set({ resolvedAt: resolved ? new Date() : null })
-      .where(and(eq(designComments.id, commentId), eq(designComments.projectId, p.id)));
+      .set(resolved ? { resolvedAt: new Date(), resolvedBy: u.id, resolvedInDesignId: null } : { resolvedAt: null, resolvedBy: null })
+      .where(and(eq(designComments.id, commentId), eq(designComments.projectId, p.id)))
+      .returning({ id: designComments.id, body: designComments.body });
+    if (row) {
+      await writeAudit(db, {
+        organizationId: p.organizationId,
+        actorType: "user",
+        actorId: u.id,
+        action: resolved ? "comment.marked_done" : "comment.reopened",
+        entityType: "project",
+        entityId: p.id,
+        after: { commentId: row.id, body: row.body.slice(0, 200) },
+      });
+    }
     return done(p.id);
   } catch (e) {
     return fail(e);
