@@ -43,7 +43,7 @@ export default async function ReviewLinkPage({ params }: PageProps<"/r/[token]">
   const data = await withDbContext({ orgId: link.organizationId }, async () => {
     const d = await db.query.designs.findFirst({ where: and(eq(designs.id, currentDesignId), eq(designs.projectId, p.id)) });
     if (!d?.spec) return null;
-    const comments = await loadPreviewComments(d.id);
+    const comments = await loadPreviewComments(d.id, { guest: guest ? { linkId: link.id, email: guest.email } : null }, p.revisionRound);
     const pageApprovals = (await db.query.approvals.findMany({ where: and(eq(approvals.targetId, d.id), eq(approvals.kind, "design_page")) }))
       .map((a) => a.pageSlug!)
       .filter(Boolean);

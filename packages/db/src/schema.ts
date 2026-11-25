@@ -373,6 +373,8 @@ export const designs = pgTable(
   (t) => [uniqueIndex("designs_project_version_uq").on(t.projectId, t.version)],
 );
 
+export const commentPriorityEnum = pgEnum("comment_priority", ["none", "low", "medium", "high"]);
+
 export const designComments = pgTable(
   "design_comments",
   {
@@ -397,6 +399,11 @@ export const designComments = pgTable(
     round: integer("round").notNull().default(0),
     resolvedAt: timestamp("resolved_at", { withTimezone: true }),
     resolvedInDesignId: uuid("resolved_in_design_id"),
+    /** markup.io-style priority; the AI applies high-priority comments first. */
+    priority: commentPriorityEnum("priority").notNull().default("none"),
+    editedAt: timestamp("edited_at", { withTimezone: true }),
+    /** Soft delete: hidden everywhere, kept for History (and Undo). */
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
     ...timestamps,
   },
   (t) => [index("design_comments_project_idx").on(t.projectId), index("design_comments_design_idx").on(t.designId)],

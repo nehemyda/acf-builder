@@ -6,7 +6,8 @@ import { z } from "zod";
 import { and, approvals, db, designComments, designs, eq, projects, sql, writeAudit } from "@acfb/db";
 import { clientApprovalRequired } from "@acfb/db/settings";
 import { isAdmin, isStaff } from "@acfb/shared";
-import { addCommentAs, approveDesignAs, approvePageAs, requestChangesAs } from "@/lib/review-core";
+import { applyCommentOp, commentOp, type CommentOp } from "@/lib/comment-ops";
+import { addCommentAs, approveDesignAs, approvePageAs, PRIORITIES, requestChangesAs } from "@/lib/review-core";
 import { getAccessibleProject, requireUser } from "@/lib/session";
 import { transitionProject } from "@/lib/temporal";
 
@@ -43,6 +44,7 @@ const commentInput = z.object({
   sectionId: z.string().max(60).nullable(),
   anchor: z.object({ xPct: z.number().min(0).max(100), yPct: z.number().min(0).max(100), viewport: z.number().int().min(200).max(4000) }).nullable(),
   body: z.string().trim().min(1).max(2000),
+  priority: z.enum(PRIORITIES).optional(),
 });
 
 export async function addComment(input: z.input<typeof commentInput>): Promise<Result> {
@@ -50,6 +52,17 @@ export async function addComment(input: z.input<typeof commentInput>): Promise<R
     const { projectId, ...data } = commentInput.parse(input);
     const { u, p } = await ctx(projectId, data.designId);
     const r = await addCommentAs({ kind: "user", u }, p, data);
+    return r.ok ? done(p.id) : r;
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/** Edit, move the pin, delete or undo-delete one of your comments (Admins: any comment). */
+export async function changeComment(projectId: string, commentId: string, op: CommentOp): Promise<Result> {
+  try {
+    const { u, p } = await ctx(projectId);
+    const r = await applyCommentOp({ kind: "user", u }, p, z.string().uuid().parse(commentId), commentOp.parse(op));
     return r.ok ? done(p.id) : r;
   } catch (e) {
     return fail(e);

@@ -4,15 +4,16 @@ import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  AlertTriangle, Check, CheckCircle2, ChevronLeft, Circle, Copy, Hammer, Link2, Loader2, Monitor, MessageSquarePlus, RefreshCw, Send,
+  AlertTriangle, Check, CheckCircle2, ChevronLeft, Circle, Copy, Flag, Hammer, Link2, Loader2, Monitor, MessageSquarePlus, Pencil, RefreshCw, Send, Smile, Trash2,
   Smartphone, Sparkles, Tablet, Undo2, UserRound, Wand2,
 } from "lucide-react";
 import { DEVICE_LABELS, deviceForViewport, isAdmin, isStaff, STATUS_LABELS, type Device, type ProjectStatus, type Role } from "@acfb/shared";
 import type { AiUsage, DesignIssue } from "@acfb/db/schema";
 import { Badge, Button, StatusBadge, Textarea } from "@/components/ui";
 import { cn, timeAgo } from "@/lib/utils";
-import { guestAddComment, guestApproveDesign, guestApprovePage, guestRequestChanges, startGuestReview } from "../../r/actions";
-import { addComment, approveAndBuild, approveDesign, approvePage, grantExtraRound, requestDesignChanges, resolveComment, staffDesignAction } from "../actions";
+import type { CommentOp } from "@/lib/comment-ops";
+import { guestAddComment, guestApproveDesign, guestApprovePage, guestChangeComment, guestRequestChanges, startGuestReview } from "../../r/actions";
+import { addComment, approveAndBuild, approveDesign, approvePage, changeComment, grantExtraRound, requestDesignChanges, resolveComment, staffDesignAction } from "../actions";
 import { createReviewLink, revokeReviewLink } from "../link-actions";
 
 export interface PreviewComment {
@@ -24,6 +25,10 @@ export interface PreviewComment {
   author: string;
   createdAt: string;
   resolved: boolean;
+  priority: "none" | "low" | "medium" | "high";
+  edited: boolean;
+  /** The viewer may edit / move / delete it (their own, or Admin; current round only). */
+  canChange: boolean;
 }
 
 interface Props {
@@ -67,11 +72,14 @@ interface ReviewApi {
   approvePage: (projectId: string, designId: string, slug: string) => ActionResult;
   approveDesign: (projectId: string, designId: string) => ActionResult;
   requestDesignChanges: (projectId: string, designId: string) => ActionResult;
+  /** Edit, move the pin, delete or undo-delete (own comments; Admins: any). */
+  changeComment: (projectId: string, commentId: string, op: CommentOp) => ActionResult;
 }
 
 function reviewApi(guest: Props["guest"]): ReviewApi {
-  if (!guest) return { addComment, approvePage, approveDesign, requestDesignChanges: (p, d) => requestDesignChanges(p, d) };
+  if (!guest) return { addComment, approvePage, approveDesign, requestDesignChanges: (p, d) => requestDesignChanges(p, d), changeComment };
   return {
+    changeComment: (_p, id, op) => guestChangeComment(guest.token, id, op),
     addComment: ({ projectId: _p, ...rest }) => guestAddComment(guest.token, rest),
     approvePage: (_p, d, slug) => guestApprovePage(guest.token, d, slug),
     approveDesign: (_p, d) => guestApproveDesign(guest.token, d),
@@ -86,6 +94,166 @@ const DEVICES = [
 ] as const;
 
 const DEVICE_ICON: Record<Device, typeof Monitor> = { desktop: Monitor, tablet: Tablet, mobile: Smartphone };
+
+type Priority = PreviewComment["priority"];
+const PRIORITY_META: Record<Priority, { label: string; color: string }> = {
+  none: { label: "No priority", color: "#2b4eff" },
+  low: { label: "Low", color: "#30a46c" },
+  medium: { label: "Medium", color: "#f59e0b" },
+  high: { label: "High", color: "#e5484d" },
+};
+const PRIORITY_ORDER: Priority[] = ["none", "low", "medium", "high"];
+const EMOJIS = ["👍", "👎", "❤️", "🎉", "😀", "🤔", "😕", "👀", "🔥", "✅", "❌", "⚠️", "💡", "✏️", "📷", "🎨", "📱", "🖥️", "⬆️", "⬇️", "⬅️", "➡️", "➕", "➖"];
+
+/** markup.io-style priority chip: shows the priority and lets the author change it. */
+function PriorityChip({ value, onChange, disabled }: { value: Priority; onChange?: (p: Priority) => void; disabled?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const meta = PRIORITY_META[value];
+  return (
+    <span className="relative inline-flex">
+      <button
+        type="button"
+        disabled={disabled || !onChange}
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen((v) => !v);
+        }}
+        title={onChange ? "Set priority" : meta.label}
+        className={cn(
+          "inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-muted",
+          onChange && !disabled && "cursor-pointer hover:text-foreground",
+        )}
+      >
+        <span className="size-2 rounded-full" style={{ background: value === "none" ? "transparent" : meta.color, border: value === "none" ? "1px solid currentColor" : 0 }} />
+        {meta.label}
+      </button>
+      {open && onChange && (
+        <span className="absolute right-0 top-full z-30 mt-1 w-36 rounded-lg border border-border bg-surface p-1 shadow-lg" onClick={(e) => e.stopPropagation()}>
+          {PRIORITY_ORDER.map((p) => (
+            <button
+              key={p}
+              type="button"
+              onClick={() => {
+                onChange(p);
+                setOpen(false);
+              }}
+              className={cn("flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-background", p === value && "font-semibold")}
+            >
+              <Flag size={12} style={{ color: p === "none" ? undefined : PRIORITY_META[p].color }} /> {PRIORITY_META[p].label}
+            </button>
+          ))}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function EmojiButton({ onPick }: { onPick: (e: string) => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="relative inline-flex">
+      <button type="button" title="Add emoji" onClick={() => setOpen((v) => !v)} className="cursor-pointer rounded-md p-1.5 text-muted hover:bg-background hover:text-foreground">
+        <Smile size={18} />
+      </button>
+      {open && (
+        <span className="absolute bottom-full right-0 z-30 mb-1 grid w-56 grid-cols-8 gap-0.5 rounded-lg border border-border bg-surface p-1.5 shadow-lg">
+          {EMOJIS.map((em) => (
+            <button
+              key={em}
+              type="button"
+              onClick={() => {
+                onPick(em);
+                setOpen(false);
+              }}
+              className="cursor-pointer rounded p-1 text-base hover:bg-background"
+            >
+              {em}
+            </button>
+          ))}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/**
+ * Places the comment box next to the pin: to its right (left near the edge), kept inside the frame.
+ * `at` is the pin's position inside the design frame (CSS px of the unscaled design).
+ */
+function composerPosition(wrap: HTMLElement, at: { x: number; y: number }, scale: number): React.CSSProperties {
+  const W = Math.min(400, wrap.offsetWidth - 16);
+  const L = wrap.offsetLeft;
+  const R = L + wrap.offsetWidth;
+  const x = L + at.x * scale;
+  const y = wrap.offsetTop + at.y * scale;
+  const maxTop = wrap.offsetTop + wrap.offsetHeight - 150;
+  // Beside the pin when there's room (right first, then left)…
+  if (x + 22 + W <= R - 8) return { left: x + 22, top: Math.min(Math.max(wrap.offsetTop + 8, y - 22), maxTop) };
+  if (x - 22 - W >= L + 8) return { left: x - 22 - W, top: Math.min(Math.max(wrap.offsetTop + 8, y - 22), maxTop) };
+  // …otherwise just below it (above it near the bottom), centred on the pin.
+  const left = Math.min(Math.max(L + 8, x - W / 2), R - W - 8);
+  const below = y + 22;
+  return { left, top: below <= maxTop ? below : Math.max(wrap.offsetTop + 8, y - 22 - 110) };
+}
+
+/** The comment box that opens right next to a new pin (markup.io style). */
+function PinComposer({
+  n,
+  device,
+  busy,
+  style,
+  onSave,
+  onCancel,
+}: {
+  n: number;
+  device: Device;
+  busy: boolean;
+  style: React.CSSProperties;
+  onSave: (body: string, priority: Priority) => void;
+  onCancel: () => void;
+}) {
+  const [body, setBody] = useState("");
+  const [priority, setPriority] = useState<Priority>("none");
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => ref.current?.focus(), []);
+  const save = () => body.trim() && !busy && onSave(body.trim(), priority);
+  return (
+    <div style={style} className="absolute z-20 w-[min(400px,calc(100%-16px))] rounded-xl border border-border bg-surface p-2 shadow-xl" onClick={(e) => e.stopPropagation()}>
+      <div className="flex items-start gap-1">
+        <textarea
+          ref={ref}
+          rows={Math.min(5, Math.max(1, body.split("\n").length))}
+          value={body}
+          onChange={(e) => setBody(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              save();
+            } else if (e.key === "Escape") onCancel();
+          }}
+          placeholder="Add comment here"
+          aria-label={`Comment ${n}`}
+          className="min-h-9 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-muted"
+        />
+        <EmojiButton onPick={(em) => setBody((b) => `${b}${b && !b.endsWith(" ") ? " " : ""}${em}`)} />
+        <PriorityChip value={priority} onChange={setPriority} />
+      </div>
+      <div className="mt-1 flex items-center justify-between border-t border-border px-1 pt-1.5">
+        <span className="flex items-center gap-2 text-[11px] text-muted">
+          <DeviceTag device={device} active /> Enter to save · Shift+Enter new line · Esc to cancel
+        </span>
+        <span className="flex gap-1">
+          <Button size="sm" variant="ghost" onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button size="sm" disabled={busy || !body.trim()} onClick={save}>
+            <Send size={14} /> Save
+          </Button>
+        </span>
+      </div>
+    </div>
+  );
+}
 
 /** The view (desktop / tablet / mobile) a comment was made on: pins are placed on that layout. */
 const commentDevice = (c: { anchor: PreviewComment["anchor"] }): Device => deviceForViewport(c.anchor?.viewport);
@@ -130,7 +298,19 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
   // "Browse" switches it off to click links inside the design. Staff start in browse mode.
   const [commentMode, setCommentMode] = useState(!staff && project.isCurrent && project.status === "design_client_review");
   const [pending, setPending] = useState<{ sectionId: string | null; xPct: number; yPct: number; viewport: number } | null>(null);
-  const [draft, setDraft] = useState("");
+  // Where the new pin is on screen (inside the frame), so its comment box sits next to it.
+  const [anchorPt, setAnchorPt] = useState<{ x: number; y: number } | null>(null);
+  const frameWrap = useRef<HTMLDivElement>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState("");
+  const [undo, setUndo] = useState<{ id: string; n: number } | null>(null);
+  // An unsaved pin belongs to the layout and page it was placed on.
+  useEffect(() => setPending(null), [device, slug]);
+  useEffect(() => {
+    if (!undo) return;
+    const t = setTimeout(() => setUndo(null), 6000);
+    return () => clearTimeout(t);
+  }, [undo]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [tab, setTab] = useState<"comments" | "notes" | "versions">("comments");
   const [error, setError] = useState<string | null>(null);
@@ -171,8 +351,18 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
       // Pins sit on the layout they were made on: show only this view's pins.
       pageComments
         .filter((c) => c.anchor && commentDevice(c) === device)
-        .map((c) => ({ id: c.id, n: comments.indexOf(c) + 1, sectionId: c.sectionId, xPct: c.anchor!.xPct, yPct: c.anchor!.yPct, resolved: c.resolved, active: c.id === activeId })),
-    [pageComments, comments, activeId, device],
+        .map((c) => ({
+          id: c.id,
+          n: comments.indexOf(c) + 1,
+          sectionId: c.sectionId,
+          xPct: c.anchor!.xPct,
+          yPct: c.anchor!.yPct,
+          resolved: c.resolved,
+          active: c.id === activeId,
+          priority: c.priority,
+          canMove: c.canChange && canComment,
+        })),
+    [pageComments, comments, activeId, device, canComment],
   );
   const syncFrame = useCallback(() => {
     post({ type: "acfb:mode", comment: commentMode && canComment });
@@ -184,15 +374,25 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
   useEffect(() => {
     const onMsg = (e: MessageEvent) => {
       if (e.origin !== window.location.origin || e.source !== iframeRef.current?.contentWindow) return;
-      const m = e.data as { type: string; slug?: string; id?: string; sectionId?: string | null; xPct?: number; yPct?: number; viewport?: number };
+      const m = e.data as { type: string; slug?: string; id?: string; sectionId?: string | null; xPct?: number; yPct?: number; viewport?: number; clientX?: number; clientY?: number; x?: number; y?: number };
       if (m.type === "acfb:page" && m.slug) {
         setSlug(m.slug);
         syncFrame();
       } else if (m.type === "acfb:place") {
         // A guest who hasn't said who they are yet is asked on their first pin.
         const place = { sectionId: m.sectionId ?? null, xPct: m.xPct!, yPct: m.yPct!, viewport: m.viewport! };
-        gate(() => setPending(place));
+        const at = { x: m.clientX ?? 0, y: m.clientY ?? 0 };
+        gate(() => {
+          setPending(place);
+          setAnchorPt(at);
+        });
         setTab("comments");
+      } else if (m.type === "acfb:anchor" && typeof m.x === "number" && typeof m.y === "number") {
+        setAnchorPt({ x: m.x, y: m.y });
+      } else if (m.type === "acfb:pin-move" && m.id) {
+        const id = m.id;
+        setActiveId(id);
+        run(() => api.changeComment(project.id, id, { kind: "move", sectionId: m.sectionId ?? null, xPct: m.xPct ?? 0, yPct: m.yPct ?? 0 }));
       } else if (m.type === "acfb:pin-click" && m.id) {
         setActiveId(m.id);
         setTab("comments");
@@ -201,7 +401,8 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
     };
     window.addEventListener("message", onMsg);
     return () => window.removeEventListener("message", onMsg);
-  }, [syncFrame, gate]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [syncFrame, gate, api, project.id]);
 
   // Like markup.io: "C" starts commenting, Esc stops (not while typing in a field).
   useEffect(() => {
@@ -343,7 +544,7 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
             </div>
           )}
           {design ? (
-            <div className="mx-auto overflow-hidden rounded-lg border border-border bg-white shadow-sm" style={{ width: dev.width * scale, height: "calc(100vh - 100px)" }}>
+            <div ref={frameWrap} className="mx-auto overflow-hidden rounded-lg border border-border bg-white shadow-sm" style={{ width: dev.width * scale, height: "calc(100vh - 100px)" }}>
               <iframe
                 key={design.id}
                 ref={iframeRef}
@@ -355,6 +556,31 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
             </div>
           ) : (
             <div className="grid h-full place-items-center text-sm text-muted">{generating ? "" : "No design has been generated yet."}</div>
+          )}
+          {pending && design && anchorPt && frameWrap.current && (
+            <PinComposer
+              key={`${pending.sectionId}-${pending.xPct}-${pending.yPct}`}
+              n={comments.length + 1}
+              device={deviceForViewport(pending.viewport)}
+              busy={busy}
+              style={composerPosition(frameWrap.current, anchorPt, scale)}
+              onCancel={() => setPending(null)}
+              onSave={(body, priority) =>
+                run(
+                  () =>
+                    api.addComment({
+                      projectId: project.id,
+                      designId: design.id,
+                      pageSlug: slug,
+                      sectionId: pending.sectionId,
+                      anchor: { xPct: pending.xPct, yPct: pending.yPct, viewport: pending.viewport },
+                      body,
+                      priority,
+                    }),
+                  () => setPending(null),
+                )
+              }
+            />
           )}
         </div>
 
@@ -396,35 +622,6 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
           <div className="min-h-0 flex-1 overflow-y-auto p-4">
             {tab === "comments" && (
               <div className="space-y-3">
-                {pending && design && (
-                  <div className="rounded-lg border border-primary/40 bg-primary-soft p-3">
-                    <div className="mb-2 flex items-center justify-between text-xs font-medium text-primary">
-                      <span>New comment #{comments.length + 1}</span>
-                      <DeviceTag device={deviceForViewport(pending.viewport)} active />
-                    </div>
-                    <Textarea autoFocus className="min-h-20 bg-surface" placeholder="What should change here?" value={draft} onChange={(e) => setDraft(e.target.value)} />
-                    <div className="mt-2 flex gap-2">
-                      <Button
-                        size="sm"
-                        disabled={busy || !draft.trim()}
-                        onClick={() =>
-                          run(
-                            () => api.addComment({ projectId: project.id, designId: design.id, pageSlug: slug, sectionId: pending.sectionId, anchor: { xPct: pending.xPct, yPct: pending.yPct, viewport: pending.viewport }, body: draft }),
-                            () => {
-                              setDraft("");
-                              setPending(null);
-                            },
-                          )
-                        }
-                      >
-                        Save
-                      </Button>
-                      <Button size="sm" variant="ghost" onClick={() => setPending(null)}>
-                        Cancel
-                      </Button>
-                    </div>
-                  </div>
-                )}
                 {pageComments.length === 0 && !pending && (canComment ? <HowToComment guest={Boolean(guest)} /> : <p className="text-sm text-muted">No comments on this page.</p>)}
                 {pageComments.map((c) => (
                   <div
@@ -452,7 +649,68 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
                       {c.anchor && <span className="ml-auto"><DeviceTag device={commentDevice(c)} active={commentDevice(c) === device} /></span>}
                       {c.resolved && <Badge tone="success">Resolved</Badge>}
                     </div>
-                    <p className="whitespace-pre-wrap">{c.body}</p>
+                    {editingId === c.id ? (
+                      <div onClick={(e) => e.stopPropagation()}>
+                        <Textarea
+                          autoFocus
+                          className="min-h-16"
+                          value={editDraft}
+                          onChange={(e) => setEditDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Escape") setEditingId(null);
+                            if (e.key === "Enter" && !e.shiftKey) {
+                              e.preventDefault();
+                              if (editDraft.trim()) run(() => api.changeComment(project.id, c.id, { kind: "edit", body: editDraft }), () => setEditingId(null));
+                            }
+                          }}
+                        />
+                        <div className="mt-2 flex gap-2">
+                          <Button size="sm" disabled={busy || !editDraft.trim()} onClick={() => run(() => api.changeComment(project.id, c.id, { kind: "edit", body: editDraft }), () => setEditingId(null))}>
+                            Save
+                          </Button>
+                          <Button size="sm" variant="ghost" onClick={() => setEditingId(null)}>
+                            Cancel
+                          </Button>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="whitespace-pre-wrap">
+                        {c.body}
+                        {c.edited && <span className="ml-1 text-[11px] text-muted">(edited)</span>}
+                      </p>
+                    )}
+                    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted">
+                      <PriorityChip
+                        value={c.priority}
+                        disabled={busy}
+                        onChange={c.canChange && canComment ? (p) => run(() => api.changeComment(project.id, c.id, { kind: "edit", priority: p })) : undefined}
+                      />
+                      {c.canChange && canComment && editingId !== c.id && (
+                        <>
+                          <button
+                            className="flex cursor-pointer items-center gap-1 hover:text-foreground"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setEditingId(c.id);
+                              setEditDraft(c.body);
+                            }}
+                          >
+                            <Pencil size={12} /> Edit
+                          </button>
+                          <button
+                            className="flex cursor-pointer items-center gap-1 hover:text-danger"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const n = comments.indexOf(c) + 1;
+                              run(() => api.changeComment(project.id, c.id, { kind: "delete" }), () => setUndo({ id: c.id, n }));
+                            }}
+                          >
+                            <Trash2 size={12} /> Delete
+                          </button>
+                          {c.anchor && <span className="text-[11px]">· drag the pin to move it</span>}
+                        </>
+                      )}
+                    </div>
                     {staff && project.isCurrent && (
                       <button
                         className="mt-2 flex items-center gap-1 text-xs text-muted hover:text-foreground cursor-pointer"
@@ -468,6 +726,21 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
                 ))}
                 {comments.length > pageComments.length && (
                   <p className="text-xs text-muted">{comments.length - pageComments.length} more comment(s) on other pages.</p>
+                )}
+                {undo && (
+                  <div role="status" className="sticky bottom-0 flex items-center justify-between rounded-lg bg-foreground px-3 py-2 text-sm text-background shadow-lg">
+                    <span>Comment #{undo.n} deleted</span>
+                    <button
+                      className="cursor-pointer font-semibold underline"
+                      onClick={() => {
+                        const id = undo.id;
+                        setUndo(null);
+                        run(() => api.changeComment(project.id, id, { kind: "restore" }));
+                      }}
+                    >
+                      Undo
+                    </button>
+                  </div>
                 )}
               </div>
             )}

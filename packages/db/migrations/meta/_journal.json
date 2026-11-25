@@ -64,6 +64,13 @@
       "when": 1795630370165,
       "tag": "0008_tenant_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1795632268917,
+      "tag": "0009_comment_priority_edit_delete",
+      "breakpoints": true
     }
   ]
 }

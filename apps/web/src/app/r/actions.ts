@@ -4,7 +4,8 @@ import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { z } from "zod";
 import { db, eq, reviewLinks, withDbContext, writeAudit } from "@acfb/db";
-import { addCommentAs, approveDesignAs, approvePageAs, requestChangesAs, type Actor, type Result } from "@/lib/review-core";
+import { applyCommentOp, commentOp, type CommentOp } from "@/lib/comment-ops";
+import { addCommentAs, approveDesignAs, approvePageAs, PRIORITIES, requestChangesAs, type Actor, type Result } from "@/lib/review-core";
 import { getGuest, resolveReviewLink, setGuest } from "@/lib/review-links";
 
 /**
@@ -76,6 +77,7 @@ const commentInput = z.object({
   sectionId: z.string().max(60).nullable(),
   anchor: z.object({ xPct: z.number().min(0).max(100), yPct: z.number().min(0).max(100), viewport: z.number().int().min(200).max(4000) }).nullable(),
   body: z.string().trim().min(1).max(2000),
+  priority: z.enum(PRIORITIES).optional(),
 });
 
 export async function guestAddComment(token: string, input: z.input<typeof commentInput>): Promise<Result> {
@@ -117,6 +119,20 @@ export async function guestRequestChanges(token: string, designId: string): Prom
   try {
     return await asGuest(token, z.string().uuid().parse(designId), async ({ actor, p }) => {
       const r = await requestChangesAs(actor, p, designId);
+      return r.ok ? done(token, p.id) : r;
+    });
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/** Guest: edit, move, delete or undo-delete one of their own comments on this link. */
+export async function guestChangeComment(token: string, commentId: string, op: CommentOp): Promise<Result> {
+  try {
+    const id = z.string().uuid().parse(commentId);
+    const parsed = commentOp.parse(op);
+    return await asGuest(token, undefined, async ({ actor, p }) => {
+      const r = await applyCommentOp(actor, p, id, parsed);
       return r.ok ? done(token, p.id) : r;
     });
   } catch (e) {

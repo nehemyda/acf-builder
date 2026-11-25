@@ -1,6 +1,6 @@
 import "server-only";
 import { headers } from "next/headers";
-import { and, approvals, db, designComments, designs, eq, isNull, type schema } from "@acfb/db";
+import { and, approvals, db, designComments, designs, eq, isNull, writeAudit, type schema } from "@acfb/db";
 import { isAdmin, type ProjectStatus, type Role } from "@acfb/shared";
 import type { CurrentUser } from "@/lib/session";
 import { transitionProject } from "@/lib/temporal";
@@ -51,18 +51,100 @@ export async function approvedPages(designId: string): Promise<Set<string>> {
   return new Set(rows.map((r) => r.pageSlug!).filter(Boolean));
 }
 
+export const PRIORITIES = ["none", "low", "medium", "high"] as const;
+export type Priority = (typeof PRIORITIES)[number];
+
 export interface CommentData {
   designId: string;
   pageSlug: string;
   sectionId: string | null;
   anchor: { xPct: number; yPct: number; viewport: number } | null;
   body: string;
+  priority?: Priority;
 }
 
 export async function addCommentAs(a: Actor, p: Project, data: CommentData): Promise<Result> {
   if (!COMMENTABLE.includes(p.status)) return { ok: false, error: "Comments are closed for this stage." };
   if (role(a) === "client" && p.status !== "design_client_review") return { ok: false, error: "You can comment once the preview is shared with you." };
-  await db.insert(designComments).values({ ...data, projectId: p.id, ...commentAuthor(a), round: p.revisionRound });
+  await db.insert(designComments).values({ ...data, priority: data.priority ?? "none", projectId: p.id, ...commentAuthor(a), round: p.revisionRound });
+  return { ok: true };
+}
+
+/* ---------- Changing a comment (markup.io style: edit, move the pin, delete + undo) ---------- */
+
+type Comment = typeof schema.designComments.$inferSelect;
+
+/** The author (signed-in user, or the same guest on the same link) — or an Admin. */
+export function ownsComment(a: Actor, c: Comment): boolean {
+  if (a.kind === "guest") return c.reviewLinkId === a.linkId && (c.guestEmail ?? "").toLowerCase() === a.email.toLowerCase();
+  return c.authorId === a.u.id || isAdmin(a.u.role);
+}
+
+/** Comments can change only while they're open for this person, in the current round, on the current design. */
+async function changeable(a: Actor, p: Project, commentId: string, opts: { deleted?: boolean } = {}): Promise<{ ok: true; c: Comment } | { ok: false; error: string }> {
+  const c = await db.query.designComments.findFirst({ where: and(eq(designComments.id, commentId), eq(designComments.projectId, p.id)) });
+  if (!c) return { ok: false, error: "Comment not found." };
+  if (!ownsComment(a, c)) return { ok: false, error: "You can only change your own comments." };
+  if (Boolean(c.deletedAt) !== Boolean(opts.deleted)) return { ok: false, error: opts.deleted ? "This comment isn't deleted." : "This comment was deleted." };
+  if (c.designId !== p.currentDesignId || c.round !== p.revisionRound) return { ok: false, error: "This comment was already sent for changes and can't be changed now." };
+  if (!COMMENTABLE.includes(p.status) || (role(a) === "client" && p.status !== "design_client_review")) {
+    return { ok: false, error: "Comments are closed for this stage." };
+  }
+  return { ok: true, c };
+}
+
+async function auditComment(a: Actor, p: Project, action: string, c: Comment, after: Record<string, unknown>) {
+  await writeAudit(db, {
+    organizationId: p.organizationId,
+    actorType: "user",
+    actorId: a.kind === "user" ? a.u.id : null,
+    action,
+    entityType: "project",
+    entityId: p.id,
+    before: { commentId: c.id, body: c.body.slice(0, 200), priority: c.priority, anchor: c.anchor },
+    after: { commentId: c.id, ...after },
+    meta: a.kind === "guest" ? { guest: { name: a.name, email: a.email, reviewLinkId: a.linkId } } : undefined,
+  });
+}
+
+export async function updateCommentAs(a: Actor, p: Project, commentId: string, patch: { body?: string; priority?: Priority }): Promise<Result> {
+  const r = await changeable(a, p, commentId);
+  if (!r.ok) return r;
+  const body = patch.body?.trim();
+  if (patch.body !== undefined && !body) return { ok: false, error: "A comment can't be empty. Delete it instead." };
+  const set: Partial<Comment> = {};
+  if (body !== undefined && body !== r.c.body) Object.assign(set, { body, editedAt: new Date() });
+  if (patch.priority && patch.priority !== r.c.priority) set.priority = patch.priority;
+  if (!Object.keys(set).length) return { ok: true };
+  await db.update(designComments).set(set).where(eq(designComments.id, r.c.id));
+  await auditComment(a, p, "comment.edited", r.c, { body: set.body?.slice(0, 200), priority: set.priority });
+  return { ok: true };
+}
+
+/** Moves a pin. It stays on the layout (device) it was made on: the viewport never changes. */
+export async function moveCommentAs(a: Actor, p: Project, commentId: string, to: { sectionId: string | null; xPct: number; yPct: number }): Promise<Result> {
+  const r = await changeable(a, p, commentId);
+  if (!r.ok) return r;
+  if (!r.c.anchor) return { ok: false, error: "This comment has no pin." };
+  const anchor = { xPct: to.xPct, yPct: to.yPct, viewport: r.c.anchor.viewport };
+  await db.update(designComments).set({ anchor, sectionId: to.sectionId }).where(eq(designComments.id, r.c.id));
+  await auditComment(a, p, "comment.moved", r.c, { anchor, sectionId: to.sectionId });
+  return { ok: true };
+}
+
+export async function deleteCommentAs(a: Actor, p: Project, commentId: string): Promise<Result> {
+  const r = await changeable(a, p, commentId);
+  if (!r.ok) return r;
+  await db.update(designComments).set({ deletedAt: new Date() }).where(eq(designComments.id, r.c.id));
+  await auditComment(a, p, "comment.deleted", r.c, {});
+  return { ok: true };
+}
+
+export async function restoreCommentAs(a: Actor, p: Project, commentId: string): Promise<Result> {
+  const r = await changeable(a, p, commentId, { deleted: true });
+  if (!r.ok) return r;
+  await db.update(designComments).set({ deletedAt: null }).where(eq(designComments.id, r.c.id));
+  await auditComment(a, p, "comment.restored", r.c, {});
   return { ok: true };
 }
 
@@ -114,7 +196,7 @@ export async function requestChangesAs(a: Actor, p: Project, designId: string, n
   const open = await db
     .select({ id: designComments.id })
     .from(designComments)
-    .where(and(eq(designComments.designId, designId), isNull(designComments.resolvedAt)));
+    .where(and(eq(designComments.designId, designId), isNull(designComments.resolvedAt), isNull(designComments.deletedAt)));
   if (open.length === 0) return { ok: false, error: "Add at least one comment on the preview first." };
   await db.insert(approvals).values({
     projectId: p.id,

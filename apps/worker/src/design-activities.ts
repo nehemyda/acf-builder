@@ -112,17 +112,20 @@ export async function createDesignVersion(input: CreateDesignInput): Promise<Cre
       if (!useAi) throw new Error("Applying comments needs Gemini. Add GEMINI_API_KEY and AI_MODEL_DESIGN to .env.");
       if (!prev?.spec) throw new Error("No current design to revise");
       const open = await db.query.designComments.findMany({
-        where: and(eq(designComments.designId, prev.id), isNull(designComments.resolvedAt), isNull(designComments.parentId)),
+        where: and(eq(designComments.designId, prev.id), isNull(designComments.resolvedAt), isNull(designComments.parentId), isNull(designComments.deletedAt)),
       });
+      // High-priority comments first (markup.io-style priority set by the reviewer).
+      const rank = { high: 0, medium: 1, low: 2, none: 3 } as const;
+      open.sort((a, b) => rank[a.priority] - rank[b.priority]);
       if (open.length === 0) throw new Error("There are no open comments to apply");
-      const res = await reviseDesignWithAI(prev.spec, open.map((c) => ({ pageSlug: c.pageSlug, sectionId: c.sectionId, note: `${c.body}\n(${deviceNote(c.anchor?.viewport)})` })), brief);
+      const res = await reviseDesignWithAI(prev.spec, open.map((c) => ({ pageSlug: c.pageSlug, sectionId: c.sectionId, note: `${c.priority !== "none" ? `[${c.priority.toUpperCase()} priority] ` : ""}${c.body}\n(${deviceNote(c.anchor?.viewport)})` })), brief);
       spec = res.spec;
       issues = [...res.issues, ...res.summary.map((s) => ({ level: "warning" as const, path: "revision", message: s }))];
       usage = toUsage(res.usage, "revision");
       await db
         .update(designComments)
         .set({ resolvedAt: new Date(), resolvedInDesignId: row.id })
-        .where(and(eq(designComments.designId, prev.id), isNull(designComments.resolvedAt)));
+        .where(and(eq(designComments.designId, prev.id), isNull(designComments.resolvedAt), isNull(designComments.deletedAt)));
     } else if (useAi && process.env.DESIGN_ENGINE !== "v1") {
       // Design Engine v2: Gemini designs the layouts (docs/08). History keeps clients' sites different.
       const res = await generateDesignV2(brief, {

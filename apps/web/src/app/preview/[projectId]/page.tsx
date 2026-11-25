@@ -1,6 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 import { and, approvals, db, designs, desc, eq } from "@acfb/db";
-import { isStaff, type ProjectStatus } from "@acfb/shared";
+import { isAdmin, isStaff, type ProjectStatus } from "@acfb/shared";
 import { clientApprovalRequired } from "@acfb/db/settings";
 import { loadPreviewComments } from "@/lib/preview-data";
 import { activeReviewLink } from "@/lib/review-links";
@@ -31,7 +31,7 @@ export default async function PreviewPage({ params, searchParams }: PageProps<"/
   const designId = requested ?? p.currentDesignId;
   const d = designId ? await db.query.designs.findFirst({ where: and(eq(designs.id, designId), eq(designs.projectId, p.id)) }) : undefined;
 
-  const comments = d ? await loadPreviewComments(d.id) : [];
+  const comments = d ? await loadPreviewComments(d.id, { userId: u.id, admin: isAdmin(u.role) }, p.revisionRound) : [];
 
   const pageApprovals = d
     ? (await db.query.approvals.findMany({ where: and(eq(approvals.targetId, d.id), eq(approvals.kind, "design_page")) })).map((a) => a.pageSlug!).filter(Boolean)
