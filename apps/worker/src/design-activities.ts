@@ -16,7 +16,7 @@ import {
   type AiUsageTotals,
 } from "@acfb/ai";
 import { validateSpec, type DesignSpec } from "@acfb/design-spec";
-import type { Answers } from "@acfb/industries";
+import { contentChanges, type Answers } from "@acfb/industries";
 import { signPreviewToken } from "@acfb/shared/sign";
 import {
   and,
@@ -29,6 +29,7 @@ import {
   formSubmissions,
   inArray,
   isNull,
+  lte,
   max,
   projects,
   writeAudit,
@@ -40,7 +41,8 @@ import { getObjectBytes, putObject } from "./storage";
 const APP_URL = process.env.APP_URL ?? "http://localhost:3000";
 export const SCREEN_WIDTHS = [1440, 768, 375] as const;
 
-export type DesignMode = "new" | "regenerate" | "revise";
+/** "content": apply edits to the client's content (CC form) to the current design, keeping its look. */
+export type DesignMode = "new" | "regenerate" | "revise" | "content";
 
 export interface CreateDesignInput {
   projectId: string;
@@ -98,7 +100,7 @@ export async function createDesignVersion(input: CreateDesignInput): Promise<Cre
 
   const [{ v } = { v: 0 }] = await db.select({ v: max(designs.version) }).from(designs).where(eq(designs.projectId, project.id));
   const useAi = aiConfigured();
-  const source = input.mode === "revise" ? "ai_revision" : useAi ? "ai_generate" : "starter";
+  const source = input.mode === "revise" || input.mode === "content" ? "ai_revision" : useAi ? "ai_generate" : "starter";
   const [row] = await db
     .insert(designs)
     .values({ projectId: project.id, version: (v ?? 0) + 1, source, parentDesignId: prev?.id ?? null, status: "generating", createdBy: input.actorId ?? null })
@@ -110,7 +112,51 @@ export async function createDesignVersion(input: CreateDesignInput): Promise<Cre
     let issues: DesignIssue[] = [];
     let usage: AiUsage | undefined;
 
-    if (input.mode === "revise") {
+    if (input.mode === "content") {
+      if (!useAi) throw new Error("Applying content changes needs Gemini. Add GEMINI_API_KEY and AI_MODEL_DESIGN to .env.");
+      if (!prev?.spec) throw new Error("No current design to update");
+      const changes = await contentSinceDesign(project.id, prev.createdAt, sub.data as Answers);
+      if (!changes.length) throw new Error("The content hasn't changed since this design was made");
+      spec = structuredClone(prev.spec);
+      // The site name is plain data: set it directly (and the header's text logo if it showed the old name).
+      const nameChange = changes.find((c) => c.fieldId === "business.name");
+      if (nameChange && brief.business?.name) {
+        const header = spec.global.header as { fields?: Record<string, unknown> };
+        if (header.fields && header.fields.logo_text === spec.site.name) header.fields.logo_text = brief.business.name;
+        spec.site.name = brief.business.name.slice(0, 80);
+      }
+      // Everything else: one note per changed field on every page; the AI edits only where it appears.
+      const after = sub.data as Answers;
+      const notes = spec.pages.flatMap((page) =>
+        changes
+          .map((c) => {
+            const newFiles = c.files && Array.isArray(after[c.fieldId]) ? (after[c.fieldId] as { assetId?: string; name?: string }[]).filter((x) => x.assetId) : [];
+            return {
+              id: `content:${c.fieldId}:${page.slug}`,
+              pageSlug: page.slug,
+              sectionId: null,
+              note:
+                `The client's website content was edited. "${c.label}" changed from: ${c.before}\nto: ${c.after}\n` +
+                `If this page shows the old value, or text based on it, update it to match the new value (keep the design, layout and tone). ` +
+                (newFiles.length ? "The new files are attached: use them where the old ones were shown. " : "") +
+                `If this page doesn't show it, change nothing.`,
+              attachedPhotos: newFiles.map((x) => ({ assetId: x.assetId!, name: x.name ?? "photo" })),
+            };
+          }),
+      );
+      const res = await reviseDesignWithAI(spec, notes, brief);
+      spec = res.spec;
+      const applied = new Set(Object.entries(res.outcomes).filter(([, o]) => o.done).map(([id]) => id.split(":")[1]));
+      issues = [
+        ...res.issues,
+        ...changes.map((c) => ({
+          level: "warning" as const,
+          path: "content",
+          message: applied.has(c.fieldId) || c.fieldId === "business.name" ? `Content updated: ${c.label}` : `Content change not shown on any page: ${c.label} (check header/footer or add it by hand)`,
+        })),
+      ];
+      usage = toUsage(res.usage, "content update");
+    } else if (input.mode === "revise") {
       if (!useAi) throw new Error("Applying comments needs Gemini. Add GEMINI_API_KEY and AI_MODEL_DESIGN to .env.");
       if (!prev?.spec) throw new Error("No current design to revise");
       const open = await db.query.designComments.findMany({
@@ -214,7 +260,7 @@ export async function createDesignVersion(input: CreateDesignInput): Promise<Cre
         organizationId: project.organizationId,
         actorType: useAi ? "ai_agent" : "system",
         actorId: null,
-        action: input.mode === "revise" ? "design.revised" : "design.generated",
+        action: input.mode === "revise" ? "design.revised" : input.mode === "content" ? "design.content_updated" : "design.generated",
         entityType: "project",
         entityId: project.id,
         after: { designId: row.id, version: row.version, source, pages: spec.pages.length },
@@ -337,4 +383,13 @@ export async function fillDesignPhotos({ designId }: { designId: string }): Prom
     await db.update(designs).set({ spec, issues: [...d.issues, note] }).where(eq(designs.id, designId));
   }
   return r;
+}
+
+/** Content changes made after a design was created: the newest submission at that time vs the latest. */
+export async function contentSinceDesign(projectId: string, designCreatedAt: Date, latest: Answers) {
+  const base = await db.query.formSubmissions.findFirst({
+    where: and(eq(formSubmissions.projectId, projectId), eq(formSubmissions.isDraft, false), lte(formSubmissions.submittedAt, designCreatedAt)),
+    orderBy: desc(formSubmissions.version),
+  });
+  return base ? contentChanges(base.data as Answers, latest) : [];
 }

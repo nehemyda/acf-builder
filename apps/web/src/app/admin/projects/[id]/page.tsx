@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ChevronLeft } from "lucide-react";
+import { ChevronLeft, Pencil } from "lucide-react";
 import { clients, db, eq } from "@acfb/db";
 import { buildFormTemplate, computeCompleteness, getIndustry, type Answers } from "@acfb/industries";
 import { isAdmin } from "@acfb/shared";
@@ -15,6 +15,8 @@ import { Card, PageHeader, ProgressBar, StatusBadge } from "@/components/ui";
 import { getDraft, getLatestSubmission } from "@/lib/forms";
 import { getAccessibleProject, requireStaff } from "@/lib/session";
 import { ProjectActions, ReviewWorkspace } from "./review";
+import { ApplyContentChanges } from "@/components/apply-content";
+import { pendingContentChanges, SITE_STAGE } from "@/lib/content-changes";
 
 export default async function AdminProject({ params }: PageProps<"/admin/projects/[id]">) {
   const u = await requireStaff();
@@ -30,6 +32,19 @@ export default async function AdminProject({ params }: PageProps<"/admin/project
   const industry = typeof shown?.["business.industry"] === "string" ? (shown["business.industry"] as string) : null;
   const completeness = shown ? computeCompleteness(buildFormTemplate(industry), shown) : null;
   const canReview = isAdmin(u.role) && p.status === "in_review";
+  const pending = sub ? await pendingContentChanges(p) : { target: null, changes: [] };
+  const applyBlocked =
+    pending.target === "site"
+      ? !SITE_STAGE.includes(p.status)
+        ? "The site is being built or checked — apply the changes when it's done."
+        : !isAdmin(u.role)
+          ? "An Admin can apply these to the site."
+          : null
+      : p.status === "design_client_review"
+        ? "The client is reviewing this design. Apply the changes after their review."
+        : p.status === "design_generating"
+          ? "A design is being generated — apply the changes when it's ready."
+          : null;
 
   return (
     <>
@@ -50,12 +65,23 @@ export default async function AdminProject({ params }: PageProps<"/admin/project
       <div className="grid gap-6 lg:grid-cols-[1fr_340px]">
         <div className="min-w-0">
           {!shown ? (
-            <Card className="p-6 text-sm text-muted">The client hasn't started the form yet.</Card>
+            <Card className="p-6 text-sm text-muted">The client hasn&apos;t started the form yet.</Card>
           ) : canReview ? (
             <ReviewWorkspace projectId={p.id} answers={shown} />
           ) : (
             <>
               {!sub && <Card className="mb-4 p-3 text-sm text-muted">Live draft — the client is still filling this in.</Card>}
+              {pending.target && pending.changes.length > 0 && (
+                <ApplyContentChanges projectId={p.id} target={pending.target} changes={pending.changes} blocked={applyBlocked} />
+              )}
+              {sub && !["draft", "changes_requested"].includes(p.status) && (
+                <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3 text-sm">
+                  <span className="text-muted">Client content (submission v{sub.version}). Fix typos, add details or swap photos any time.</span>
+                  <Link href={`/admin/projects/${p.id}/content`} className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 font-medium text-white hover:bg-primary/90">
+                    <Pencil size={14} /> Edit content
+                  </Link>
+                </div>
+              )}
               <AnswersView answers={shown} />
             </>
           )}

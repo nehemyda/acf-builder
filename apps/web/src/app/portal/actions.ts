@@ -6,7 +6,7 @@ import { z } from "zod";
 import { db, formSubmissions, projects, writeAudit, and, eq, max } from "@acfb/db";
 import { buildFormTemplate, canSubmit, computeCompleteness, type Answers } from "@acfb/industries";
 import { checkTransition } from "@acfb/shared";
-import { getAccessibleProject, requireClient, requireUser } from "@/lib/session";
+import { getAccessibleProject, requireClient, requireStaff, requireUser } from "@/lib/session";
 import { startProjectWorkflow, transitionProject } from "@/lib/temporal";
 import { EDITABLE_STATUSES, getDraft } from "@/lib/forms";
 
@@ -118,4 +118,62 @@ export async function submitForm(projectId: string): Promise<{ ok: false; error:
   }
   revalidatePath(`/portal/projects/${projectId}`);
   revalidatePath("/portal");
+}
+
+/**
+ * Staff edit of the content after the client submitted (any stage). Saves a new immutable
+ * submission version (append-only) and keeps the draft in step; the project status is unchanged.
+ * The design / site are not rebuilt automatically — the next design generation uses this version.
+ */
+export async function saveStaffContentEdit(
+  projectId: string,
+  answers: Answers,
+): Promise<{ ok: true; version: number; changed: string[] } | { ok: false; error: string }> {
+  const u = await requireStaff();
+  const p = await getAccessibleProject(u, projectId);
+  if (!p) return { ok: false, error: "Project not found" };
+  if (["draft", "changes_requested"].includes(p.status)) return { ok: false, error: "The client is still filling in the form — edit it after they submit." };
+
+  const data = answersSchema.parse(answers) as Answers;
+  const industry = typeof data["business.industry"] === "string" ? (data["business.industry"] as string) : null;
+  const template = buildFormTemplate(industry);
+  const { score } = computeCompleteness(template, data);
+
+  const latest = await db.query.formSubmissions.findFirst({
+    where: and(eq(formSubmissions.projectId, projectId), eq(formSubmissions.isDraft, false)),
+    orderBy: (t, { desc }) => [desc(t.version)],
+  });
+  const before = (latest?.data ?? {}) as Answers;
+  const keys = new Set([...Object.keys(before), ...Object.keys(data)]);
+  const changed = [...keys].filter((k) => JSON.stringify(before[k] ?? null) !== JSON.stringify(data[k] ?? null));
+  if (latest && changed.length === 0) return { ok: true, version: latest.version, changed: [] };
+
+  const version = (latest?.version ?? 0) + 1;
+  await db.insert(formSubmissions).values({
+    projectId,
+    version,
+    templateVersion: template.version,
+    data,
+    completeness: score,
+    isDraft: false,
+    submittedBy: u.id,
+    submittedAt: new Date(),
+  });
+  const draft = await getDraft(projectId);
+  if (draft) await db.update(formSubmissions).set({ data, completeness: score, templateVersion: template.version }).where(eq(formSubmissions.id, draft.id));
+  if (industry !== p.industry) await db.update(projects).set({ industry }).where(eq(projects.id, projectId));
+
+  const labels = new Map(template.steps.flatMap((s) => s.fields.map((f) => [f.id, f.label] as const)));
+  await writeAudit(db, {
+    organizationId: p.organizationId,
+    actorType: "user",
+    actorId: u.id,
+    action: "form.edited_by_staff",
+    entityType: "project",
+    entityId: p.id,
+    after: { submissionVersion: version },
+    meta: { changed: changed.slice(0, 50).map((k) => labels.get(k) ?? k), fromVersion: latest?.version ?? null },
+  });
+  revalidatePath(`/admin/projects/${projectId}`);
+  return { ok: true, version, changed: changed.map((k) => labels.get(k) ?? k) };
 }

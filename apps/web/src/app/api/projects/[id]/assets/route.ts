@@ -4,6 +4,7 @@ import { assets, db, writeAudit } from "@acfb/db";
 import { getAccessibleProject, getCurrentUser } from "@/lib/session";
 import { putObject } from "@/lib/storage";
 import { EDITABLE_STATUSES } from "@/lib/forms";
+import { isStaff } from "@acfb/shared";
 
 const MAX_BYTES = 15 * 1024 * 1024;
 const ALLOWED = /^(image\/(png|jpeg|webp|gif|svg\+xml)|application\/pdf)$/;
@@ -14,7 +15,8 @@ export async function POST(req: Request, ctx: RouteContext<"/api/projects/[id]/a
   const { id } = await ctx.params;
   const p = await getAccessibleProject(u, id);
   if (!p) return NextResponse.json({ error: "Not found" }, { status: 404 });
-  if (!(EDITABLE_STATUSES as readonly string[]).includes(p.status)) {
+  // Staff can edit the content (and its files) at any stage; clients only while the form is open.
+  if (!isStaff(u.role) && !(EDITABLE_STATUSES as readonly string[]).includes(p.status)) {
     return NextResponse.json({ error: "Uploads are locked while the form is in review" }, { status: 409 });
   }
 

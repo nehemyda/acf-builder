@@ -109,3 +109,4 @@ export function computeCompleteness(template: FormTemplate, answers: Answers): C
 export function canSubmit(result: CompletenessResult): boolean {
   return result.missingRequired.length === 0;
 }
+export * from "./diff";

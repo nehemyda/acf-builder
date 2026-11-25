@@ -244,10 +244,12 @@ export async function projectWorkflow({ projectId }: { projectId: string }): Pro
       if (req.to === "approved") {
         queue.push({ kind: "system", req: { to: "design_generating", actorType: "system", actorId: null, actorRole: null, meta: { mode: "new" } } });
       } else if (req.to === "design_generating") {
-        const meta = (req.meta ?? {}) as { instructions?: string; onlyPage?: string };
+        const meta = (req.meta ?? {}) as { instructions?: string; onlyPage?: string; mode?: string };
+        // "Apply content changes" (staff edited the CC form): update the current design in place.
+        const contentUpdate = meta.mode === "content" && wf.patched("content-update-mode");
         queue.push({
           kind: "design",
-          job: { projectId, mode: (lastMode = designModeFor(from, lastMode)), instructions: meta.instructions, onlyPage: meta.onlyPage, actorId: req.actorId },
+          job: { projectId, mode: (lastMode = contentUpdate ? "content" : designModeFor(from, lastMode)), instructions: meta.instructions, onlyPage: meta.onlyPage, actorId: req.actorId },
         });
       } else if (req.to === "design_approved") {
         queue.push({ kind: "system", req: { to: "provisioning", ...SYS } });
