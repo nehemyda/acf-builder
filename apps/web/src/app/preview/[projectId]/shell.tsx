@@ -4,11 +4,11 @@ import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  AlertTriangle, Check, CheckCircle2, ChevronLeft, Circle, Copy, Flag, Hammer, Link2, Loader2, Monitor, MessageSquarePlus, Pencil, RefreshCw, Send, Smile, Trash2,
+  AlertTriangle, Check, CheckCircle2, ChevronLeft, Circle, Copy, Eraser, FileText, Flag, Hammer, Highlighter, Link2, Loader2, Monitor, MessageSquarePlus, Paperclip, Pencil, PenLine, RefreshCw, Send, Smile, Trash2, Undo, X,
   Smartphone, Sparkles, Tablet, Undo2, UserRound, Wand2,
 } from "lucide-react";
 import { DEVICE_LABELS, deviceForViewport, isAdmin, isStaff, STATUS_LABELS, type Device, type ProjectStatus, type Role } from "@acfb/shared";
-import type { AiUsage, DesignIssue } from "@acfb/db/schema";
+import type { AiUsage, CommentAttachment, CommentDrawing, DesignIssue } from "@acfb/db/schema";
 import { Badge, Button, StatusBadge, Textarea } from "@/components/ui";
 import { cn, timeAgo } from "@/lib/utils";
 import type { CommentOp } from "@/lib/comment-ops";
@@ -27,6 +27,8 @@ export interface PreviewComment {
   resolved: boolean;
   priority: "none" | "low" | "medium" | "high";
   edited: boolean;
+  attachments: CommentAttachment[];
+  drawing: CommentDrawing | null;
   /** The viewer may edit / move / delete it (their own, or Admin; current round only). */
   canChange: boolean;
 }
@@ -196,12 +198,26 @@ function composerPosition(wrap: HTMLElement, at: { x: number; y: number }, scale
   return { left, top: below <= maxTop ? below : Math.max(wrap.offsetTop + 8, y - 22 - 110) };
 }
 
-/** The comment box that opens right next to a new pin (markup.io style). */
+type Stroke = CommentDrawing["strokes"][number];
+type Tool = Stroke["tool"];
+const TOOL_COLOR: Record<Tool, string> = { pen: "#e5484d", highlighter: "#facc15" };
+const MAX_FILES = 5;
+
+/** The comment box that opens right next to a new pin (markup.io style): text, emoji, ✏️ draw, 📎 files, priority. */
 function PinComposer({
   n,
   device,
   busy,
   style,
+  upload,
+  assetUrl,
+  strokes,
+  drawing,
+  tool,
+  onDraw,
+  onTool,
+  onUndoStroke,
+  onClearStrokes,
   onSave,
   onCancel,
 }: {
@@ -209,17 +225,57 @@ function PinComposer({
   device: Device;
   busy: boolean;
   style: React.CSSProperties;
-  onSave: (body: string, priority: Priority) => void;
+  upload: (f: File) => Promise<CommentAttachment>;
+  assetUrl: (id: string) => string;
+  strokes: Stroke[];
+  drawing: boolean;
+  tool: Tool;
+  onDraw: (on: boolean) => void;
+  onTool: (t: Tool) => void;
+  onUndoStroke: () => void;
+  onClearStrokes: () => void;
+  onSave: (body: string, priority: Priority, files: CommentAttachment[]) => void;
   onCancel: () => void;
 }) {
   const [body, setBody] = useState("");
   const [priority, setPriority] = useState<Priority>("none");
+  const [files, setFiles] = useState<CommentAttachment[]>([]);
+  const [uploading, setUploading] = useState(0);
+  const [fileError, setFileError] = useState<string | null>(null);
   const ref = useRef<HTMLTextAreaElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   useEffect(() => ref.current?.focus(), []);
-  const save = () => body.trim() && !busy && onSave(body.trim(), priority);
+  // A drawing alone is a valid comment only with some words: ask for at least a short note.
+  const save = () => body.trim() && !busy && !uploading && onSave(body.trim(), priority, files);
+  const addFiles = async (list: FileList | null) => {
+    if (!list) return;
+    setFileError(null);
+    const picked = [...list].slice(0, MAX_FILES - files.length);
+    if (list.length > picked.length) setFileError(`Up to ${MAX_FILES} files per comment.`);
+    for (const f of picked) {
+      setUploading((u) => u + 1);
+      try {
+        const a = await upload(f);
+        setFiles((fs) => [...fs, a]);
+      } catch (e) {
+        setFileError((e as Error).message);
+      } finally {
+        setUploading((u) => u - 1);
+      }
+    }
+  };
   return (
-    <div style={style} className="absolute z-20 w-[min(400px,calc(100%-16px))] rounded-xl border border-border bg-surface p-2 shadow-xl" onClick={(e) => e.stopPropagation()}>
-      <div className="flex items-start gap-1">
+    <div
+      style={style}
+      className="absolute z-20 w-[min(400px,calc(100%-16px))] rounded-xl border border-border bg-surface p-2 shadow-xl"
+      onClick={(e) => e.stopPropagation()}
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        void addFiles(e.dataTransfer.files);
+      }}
+    >
+      <div className="flex items-start gap-0.5">
         <textarea
           ref={ref}
           rows={Math.min(5, Math.max(1, body.split("\n").length))}
@@ -231,27 +287,143 @@ function PinComposer({
               save();
             } else if (e.key === "Escape") onCancel();
           }}
+          onPaste={(e) => {
+            if (e.clipboardData.files.length) {
+              e.preventDefault();
+              void addFiles(e.clipboardData.files);
+            }
+          }}
           placeholder="Add comment here"
           aria-label={`Comment ${n}`}
           className="min-h-9 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-muted"
         />
         <EmojiButton onPick={(em) => setBody((b) => `${b}${b && !b.endsWith(" ") ? " " : ""}${em}`)} />
+        <button
+          type="button"
+          title={drawing ? "Stop drawing" : "Draw on the design"}
+          aria-pressed={drawing}
+          onClick={() => onDraw(!drawing)}
+          className={cn("cursor-pointer rounded-md p-1.5", drawing ? "bg-primary-soft text-primary" : "text-muted hover:bg-background hover:text-foreground")}
+        >
+          <PenLine size={18} />
+        </button>
+        <button
+          type="button"
+          title="Attach images or PDFs (or paste / drop them here)"
+          disabled={files.length >= MAX_FILES}
+          onClick={() => fileInput.current?.click()}
+          className="cursor-pointer rounded-md p-1.5 text-muted hover:bg-background hover:text-foreground disabled:opacity-40"
+        >
+          <Paperclip size={18} />
+        </button>
+        <input
+          ref={fileInput}
+          type="file"
+          multiple
+          accept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
+          className="hidden"
+          onChange={(e) => {
+            void addFiles(e.target.files);
+            e.target.value = "";
+          }}
+        />
         <PriorityChip value={priority} onChange={setPriority} />
       </div>
+
+      {drawing && (
+        <div className="mt-1 flex items-center gap-1 rounded-lg bg-background px-1.5 py-1 text-xs">
+          <span className="mr-1 text-muted">Draw on the design:</span>
+          {(["pen", "highlighter"] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => onTool(t)}
+              className={cn("flex cursor-pointer items-center gap-1 rounded-md px-2 py-1", tool === t ? "bg-surface font-medium shadow-sm" : "text-muted hover:text-foreground")}
+            >
+              {t === "pen" ? <PenLine size={13} style={{ color: TOOL_COLOR.pen }} /> : <Highlighter size={13} style={{ color: "#ca8a04" }} />}
+              {t === "pen" ? "Pen" : "Highlighter"}
+            </button>
+          ))}
+          <span className="ml-auto flex gap-0.5">
+            <button type="button" title="Undo last stroke" disabled={!strokes.length} onClick={onUndoStroke} className="cursor-pointer rounded-md p-1 text-muted hover:text-foreground disabled:opacity-40">
+              <Undo size={14} />
+            </button>
+            <button type="button" title="Clear drawing" disabled={!strokes.length} onClick={onClearStrokes} className="cursor-pointer rounded-md p-1 text-muted hover:text-foreground disabled:opacity-40">
+              <Eraser size={14} />
+            </button>
+          </span>
+        </div>
+      )}
+
+      {(files.length > 0 || uploading > 0) && (
+        <div className="mt-1.5 flex flex-wrap gap-1.5 px-1">
+          {files.map((f) => (
+            <AttachmentThumb key={f.assetId} a={f} url={assetUrl(f.assetId)} onRemove={() => setFiles((fs) => fs.filter((x) => x.assetId !== f.assetId))} />
+          ))}
+          {uploading > 0 && (
+            <span className="grid h-12 w-12 place-items-center rounded-md border border-dashed border-border text-muted">
+              <Loader2 size={16} className="animate-spin" />
+            </span>
+          )}
+        </div>
+      )}
+      {fileError && <p className="px-2 pt-1 text-xs text-danger">{fileError}</p>}
+
       <div className="mt-1 flex items-center justify-between border-t border-border px-1 pt-1.5">
         <span className="flex items-center gap-2 text-[11px] text-muted">
-          <DeviceTag device={device} active /> Enter to save · Shift+Enter new line · Esc to cancel
+          <DeviceTag device={device} active />
+          {strokes.length > 0 ? `${strokes.length} mark${strokes.length === 1 ? "" : "s"} drawn` : "Enter to save · Esc to cancel"}
         </span>
         <span className="flex gap-1">
           <Button size="sm" variant="ghost" onClick={onCancel}>
             Cancel
           </Button>
-          <Button size="sm" disabled={busy || !body.trim()} onClick={save}>
+          <Button size="sm" disabled={busy || uploading > 0 || !body.trim()} onClick={save}>
             <Send size={14} /> Save
           </Button>
         </span>
       </div>
     </div>
+  );
+}
+
+/** An attached file: image thumbnail (opens full size) or a PDF chip. */
+function AttachmentThumb({ a, url, onRemove }: { a: CommentAttachment; url: string; onRemove?: () => void }) {
+  const isImage = a.mime.startsWith("image/");
+  return (
+    <span className="group relative inline-flex">
+      <a
+        href={url}
+        target="_blank"
+        rel="noreferrer"
+        title={a.name}
+        onClick={(e) => e.stopPropagation()}
+        className={cn("block overflow-hidden rounded-md border border-border bg-background", isImage ? "h-12 w-12" : "flex h-12 max-w-40 items-center gap-1.5 px-2 text-xs")}
+      >
+        {isImage ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={url} alt={a.name} className="h-full w-full object-cover" />
+        ) : (
+          <>
+            <FileText size={16} className="shrink-0 text-danger" />
+            <span className="truncate">{a.name}</span>
+          </>
+        )}
+      </a>
+      {onRemove && (
+        <button
+          type="button"
+          title="Remove"
+          onClick={(e) => {
+            e.stopPropagation();
+            onRemove();
+          }}
+          className="absolute -right-1.5 -top-1.5 grid h-4 w-4 cursor-pointer place-items-center rounded-full bg-foreground text-background"
+        >
+          <X size={10} />
+        </button>
+      )}
+    </span>
   );
 }
 
@@ -306,6 +478,30 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
   const [undo, setUndo] = useState<{ id: string; n: number } | null>(null);
   // An unsaved pin belongs to the layout and page it was placed on.
   useEffect(() => setPending(null), [device, slug]);
+  // Drawing on the new comment (✏️): strokes in % of the pin's section.
+  const [strokes, setStrokes] = useState<Stroke[]>([]);
+  const [drawOn, setDrawOn] = useState(false);
+  const [tool, setTool] = useState<Tool>("pen");
+  useEffect(() => {
+    if (!pending) {
+      setStrokes([]);
+      setDrawOn(false);
+    }
+  }, [pending]);
+  const assetUrl = useCallback((id: string) => `/api/assets/${id}${guest ? `?k=${encodeURIComponent(guest.renderKey)}` : ""}`, [guest]);
+  const upload = useCallback(
+    async (f: File): Promise<CommentAttachment> => {
+      const fd = new FormData();
+      fd.set("file", f);
+      if (!guest) fd.set("projectId", project.id);
+      // Guests upload under their link, where their name cookie applies.
+      const res = await fetch(guest ? `/r/${guest.token}/files` : "/api/comment-files", { method: "POST", body: fd });
+      const json = (await res.json().catch(() => ({}))) as Partial<CommentAttachment> & { error?: string };
+      if (!res.ok || !json.assetId) throw new Error(json.error ?? "Upload failed");
+      return json as CommentAttachment;
+    },
+    [guest, project.id],
+  );
   useEffect(() => {
     if (!undo) return;
     const t = setTimeout(() => setUndo(null), 6000);
@@ -366,8 +562,18 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
   );
   const syncFrame = useCallback(() => {
     post({ type: "acfb:mode", comment: commentMode && canComment });
+    // Drawings: the new comment's marks, and the selected comment's (on the layout it was made on).
+    const active = pageComments.find((c) => c.id === activeId && c.drawing && commentDevice(c) === device);
+    post({
+      type: "acfb:drawings",
+      drawings: [
+        ...(active?.drawing ? [{ key: active.id, sectionId: active.drawing.sectionId, strokes: active.drawing.strokes }] : []),
+        ...(pending && strokes.length ? [{ key: "new", sectionId: pending.sectionId, strokes }] : []),
+      ],
+    });
+    post({ type: "acfb:draw", on: Boolean(pending) && drawOn, sectionId: pending?.sectionId ?? null, tool, color: TOOL_COLOR[tool] });
     post({ type: "acfb:pins", pins: pending ? [...pins, { id: "new", n: comments.length + 1, sectionId: pending.sectionId, xPct: pending.xPct, yPct: pending.yPct, resolved: false, active: true }] : pins });
-  }, [post, commentMode, canComment, pins, pending, comments.length]);
+  }, [post, commentMode, canComment, pins, pending, comments.length, pageComments, activeId, device, strokes, drawOn, tool]);
 
   useEffect(() => syncFrame(), [syncFrame]);
 
@@ -387,6 +593,9 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
           setAnchorPt(at);
         });
         setTab("comments");
+      } else if (m.type === "acfb:stroke" && Array.isArray((m as { points?: unknown }).points)) {
+        const st = m as unknown as Stroke;
+        setStrokes((list) => (list.length >= 40 ? list : [...list, { tool: st.tool, color: st.color, points: st.points }]));
       } else if (m.type === "acfb:anchor" && typeof m.x === "number" && typeof m.y === "number") {
         setAnchorPt({ x: m.x, y: m.y });
       } else if (m.type === "acfb:pin-move" && m.id) {
@@ -564,8 +773,17 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
               device={deviceForViewport(pending.viewport)}
               busy={busy}
               style={composerPosition(frameWrap.current, anchorPt, scale)}
+              upload={upload}
+              assetUrl={assetUrl}
+              strokes={strokes}
+              drawing={drawOn}
+              tool={tool}
+              onDraw={setDrawOn}
+              onTool={setTool}
+              onUndoStroke={() => setStrokes((l) => l.slice(0, -1))}
+              onClearStrokes={() => setStrokes([])}
               onCancel={() => setPending(null)}
-              onSave={(body, priority) =>
+              onSave={(body, priority, files) =>
                 run(
                   () =>
                     api.addComment({
@@ -576,6 +794,8 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
                       anchor: { xPct: pending.xPct, yPct: pending.yPct, viewport: pending.viewport },
                       body,
                       priority,
+                      attachmentIds: files.map((f) => f.assetId),
+                      drawing: strokes.length ? { sectionId: pending.sectionId, strokes } : null,
                     }),
                   () => setPending(null),
                 )
@@ -677,6 +897,18 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
                       <p className="whitespace-pre-wrap">
                         {c.body}
                         {c.edited && <span className="ml-1 text-[11px] text-muted">(edited)</span>}
+                      </p>
+                    )}
+                    {c.attachments.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {c.attachments.map((a) => (
+                          <AttachmentThumb key={a.assetId} a={a} url={assetUrl(a.assetId)} />
+                        ))}
+                      </div>
+                    )}
+                    {c.drawing && (
+                      <p className="mt-1.5 flex items-center gap-1 text-[11px] text-muted">
+                        <PenLine size={12} /> {c.id === activeId ? "Drawing shown on the design" : "Has a drawing — select to show it"}
                       </p>
                     )}
                     <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted">

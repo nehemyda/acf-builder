@@ -35,6 +35,11 @@ export function aiConfigured(): boolean {
   return Boolean(process.env.GEMINI_API_KEY && process.env.AI_MODEL_DESIGN);
 }
 
+/** A screenshot (PNG bytes) or any image with its type (e.g. a client's attached JPEG). */
+export type PromptImage = Uint8Array | { data: Uint8Array; mediaType: string };
+const imagePart = (img: PromptImage) =>
+  img instanceof Uint8Array ? { type: "file" as const, data: img, mediaType: "image/png" } : { type: "file" as const, data: img.data, mediaType: img.mediaType };
+
 export class Session {
   readonly usage: AiUsageTotals;
   private model: LanguageModel;
@@ -47,11 +52,11 @@ export class Session {
     this.model = createGoogle({ apiKey })(modelId);
     this.usage = { provider: "google", model: modelId, inputTokens: 0, outputTokens: 0, calls: 0, durationMs: 0 };
   }
-  async object<T>(schema: z.ZodType<T>, system: string, prompt: string | { text: string; images: Uint8Array[] }): Promise<T> {
+  async object<T>(schema: z.ZodType<T>, system: string, prompt: string | { text: string; images: PromptImage[] }): Promise<T> {
     const content =
       typeof prompt === "string"
         ? prompt
-        : [{ type: "text" as const, text: prompt.text }, ...prompt.images.map((img) => ({ type: "file" as const, data: img, mediaType: "image/png" }))];
+        : [{ type: "text" as const, text: prompt.text }, ...prompt.images.map(imagePart)];
     this.usage.calls++;
     try {
       const res = await generateText({
@@ -83,11 +88,11 @@ export class Session {
    * decoding with many optional enum fields made Gemini fill fields at random
    * (e.g. hide:"desktop" everywhere) and drop content. Validate the result yourself.
    */
-  async json(system: string, prompt: string | { text: string; images: Uint8Array[] }): Promise<unknown> {
+  async json(system: string, prompt: string | { text: string; images: PromptImage[] }): Promise<unknown> {
     const content =
       typeof prompt === "string"
         ? prompt
-        : [{ type: "text" as const, text: prompt.text }, ...prompt.images.map((img) => ({ type: "file" as const, data: img, mediaType: "image/png" }))];
+        : [{ type: "text" as const, text: prompt.text }, ...prompt.images.map(imagePart)];
     this.usage.calls++;
     const res = await generateText({
       model: this.model,
@@ -338,6 +343,8 @@ export interface RevisionNote {
   pageSlug: string;
   sectionId?: string | null;
   note: string;
+  /** Images the reviewer attached to this comment ("make it look like this"). */
+  images?: { data: Uint8Array; mediaType: string }[];
 }
 
 /**
@@ -345,6 +352,12 @@ export interface RevisionNote {
  * schemas that cover a whole page). Notes without a section are first routed
  * to the sections they concern. Sections nobody mentioned stay unchanged.
  */
+/** Adds the reviewer's attached images (if any) to a prompt. */
+function withImages(text: string, images?: { data: Uint8Array; mediaType: string }[]): string | { text: string; images: PromptImage[] } {
+  if (!images?.length) return text;
+  return { text: `${text}\n\nThe reviewer attached ${images.length} reference image(s), shown after this text: use them to understand the feedback (style, layout, example). Don't copy text or logos from them.`, images };
+}
+
 export async function reviseDesignWithAI(spec: DesignSpec, notes: RevisionNote[], input: DesignInput, opts: { fast?: boolean } = {}): Promise<GenerateResult & { summary: string[] }> {
   const ai = new Session({ fast: opts.fast });
   const next: DesignSpec = JSON.parse(JSON.stringify(spec));
@@ -358,10 +371,13 @@ export async function reviseDesignWithAI(spec: DesignSpec, notes: RevisionNote[]
     if (list.length === 0) continue;
     const ids = new Set(page.sections.map((s) => s.id));
     const perSection = new Map<string, string[]>();
+    const sectionImages = new Map<string, { data: Uint8Array; mediaType: string }[]>();
     const loose: string[] = [];
     for (const n of list) {
-      if (n.sectionId && ids.has(n.sectionId)) perSection.set(n.sectionId, [...(perSection.get(n.sectionId) ?? []), n.note]);
-      else loose.push(n.note);
+      if (n.sectionId && ids.has(n.sectionId)) {
+        perSection.set(n.sectionId, [...(perSection.get(n.sectionId) ?? []), n.note]);
+        if (n.images?.length) sectionImages.set(n.sectionId, [...(sectionImages.get(n.sectionId) ?? []), ...n.images].slice(0, 4));
+      } else loose.push(n.note);
     }
 
     // Route page-level notes (no pinned section) to sections and/or tokens.
@@ -384,6 +400,7 @@ Sections: ${page.sections.map((s) => `${s.id} (${s.type}: ${JSON.stringify(s.fie
       const s = page.sections[idx]!;
       if (s.type === "composed") {
         const r = await reviseComposed(ai, next, s.fields, s.background, sectionNotes, {
+          images: sectionImages.get(id),
           pageTitle: page.title,
           photos: input.photos.map((p) => `${p.assetId} (${p.tag ?? "other"}: ${p.name})`),
           photoIds: new Set(input.photos.map((p) => p.assetId)),
@@ -406,11 +423,14 @@ Sections: ${page.sections.map((s) => `${s.id} (${s.type}: ${JSON.stringify(s.fie
             summary: z.string().max(200),
           }),
           SYSTEM,
-          `Revise this "${s.type}" section on the "${page.title}" page. Do exactly what the feedback asks; keep everything else the same.
+          withImages(
+            `Revise this "${s.type}" section on the "${page.title}" page. Do exactly what the feedback asks; keep everything else the same.
 Feedback:\n${sectionNotes.map((l) => `- ${l}`).join("\n")}
 
 Current section: ${JSON.stringify({ variant: s.variant, background: s.background, fields: s.fields })}
 Allowed variants: ${SECTION_VARIANTS[s.type].join(", ")}. Client photos you may use: ${photos}`,
+            sectionImages.get(id),
+          ),
         );
         page.sections[idx] = { ...s, variant: out.variant, background: out.background, fields: out.fields } as PageSectionT;
         summary.push(`${page.title} › ${s.type}: ${out.summary}`);

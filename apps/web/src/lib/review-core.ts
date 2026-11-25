@@ -1,6 +1,6 @@
 import "server-only";
 import { headers } from "next/headers";
-import { and, approvals, db, designComments, designs, eq, isNull, writeAudit, type schema } from "@acfb/db";
+import { and, approvals, assets, db, designComments, designs, eq, inArray, isNull, writeAudit, type CommentAttachment, type CommentDrawing, type schema } from "@acfb/db";
 import { isAdmin, type ProjectStatus, type Role } from "@acfb/shared";
 import type { CurrentUser } from "@/lib/session";
 import { transitionProject } from "@/lib/temporal";
@@ -61,12 +61,47 @@ export interface CommentData {
   anchor: { xPct: number; yPct: number; viewport: number } | null;
   body: string;
   priority?: Priority;
+  /** Asset ids uploaded through /api/comment-files by this same person. */
+  attachmentIds?: string[];
+  drawing?: CommentDrawing | null;
+}
+
+/** May this person comment right now? (Shared by comments and file uploads.) */
+export function canCommentNow(a: Actor, p: Project): Result {
+  if (!COMMENTABLE.includes(p.status)) return { ok: false, error: "Comments are closed for this stage." };
+  if (role(a) === "client" && p.status !== "design_client_review") return { ok: false, error: "You can comment once the preview is shared with you." };
+  return { ok: true };
+}
+
+/** Attachments must be comment files of this project, uploaded by this same person. */
+async function ownAttachments(a: Actor, p: Project, ids: string[]): Promise<CommentAttachment[] | { error: string }> {
+  if (!ids.length) return [];
+  const rows = await db.select().from(assets).where(and(inArray(assets.id, ids), eq(assets.projectId, p.id), eq(assets.tag, "comment")));
+  const mine = rows.filter((r) =>
+    a.kind === "guest"
+      ? (r.sourceMeta as { reviewLinkId?: string; guestEmail?: string } | null)?.reviewLinkId === a.linkId &&
+        (r.sourceMeta as { guestEmail?: string } | null)?.guestEmail === a.email.toLowerCase()
+      : r.uploadedBy === a.u.id,
+  );
+  if (mine.length !== new Set(ids).size) return { error: "One of the attached files can't be used. Attach it again." };
+  return mine.map((r) => ({ assetId: r.id, name: r.fileName, mime: r.mime, bytes: r.bytes }));
 }
 
 export async function addCommentAs(a: Actor, p: Project, data: CommentData): Promise<Result> {
-  if (!COMMENTABLE.includes(p.status)) return { ok: false, error: "Comments are closed for this stage." };
-  if (role(a) === "client" && p.status !== "design_client_review") return { ok: false, error: "You can comment once the preview is shared with you." };
-  await db.insert(designComments).values({ ...data, priority: data.priority ?? "none", projectId: p.id, ...commentAuthor(a), round: p.revisionRound });
+  const allowed = canCommentNow(a, p);
+  if (!allowed.ok) return allowed;
+  const { attachmentIds, drawing, ...rest } = data;
+  const attachments = await ownAttachments(a, p, attachmentIds ?? []);
+  if ("error" in attachments) return { ok: false, error: attachments.error };
+  await db.insert(designComments).values({
+    ...rest,
+    priority: data.priority ?? "none",
+    attachments,
+    drawing: drawing && drawing.strokes.length ? drawing : null,
+    projectId: p.id,
+    ...commentAuthor(a),
+    round: p.revisionRound,
+  });
   return { ok: true };
 }
 

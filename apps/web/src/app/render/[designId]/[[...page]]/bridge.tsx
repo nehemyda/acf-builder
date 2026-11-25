@@ -16,7 +16,19 @@ export interface Pin {
   canMove?: boolean;
 }
 
-type InMsg = { type: "acfb:mode"; comment: boolean } | { type: "acfb:pins"; pins: Pin[] } | { type: "acfb:focus"; sectionId: string };
+export interface DrawingMsg {
+  key: string;
+  sectionId: string | null;
+  strokes: { tool: "pen" | "highlighter"; color: string; points: [number, number][] }[];
+}
+
+type InMsg =
+  | { type: "acfb:mode"; comment: boolean }
+  | { type: "acfb:pins"; pins: Pin[] }
+  | { type: "acfb:focus"; sectionId: string }
+  | { type: "acfb:drawings"; drawings: DrawingMsg[] }
+  /** Drawing on the new comment's section: on/off, tool and colour. */
+  | { type: "acfb:draw"; on: boolean; sectionId: string | null; tool: "pen" | "highlighter"; color: string };
 
 const PRIORITY_COLOR: Record<string, string> = { high: "#e5484d", medium: "#f59e0b", low: "#30a46c", none: "#2b4eff" };
 
@@ -46,6 +58,10 @@ export function PreviewBridge({ pageSlug }: { pageSlug: string }) {
       .acfb-pin.dragging { cursor:grabbing !important; opacity:.85; box-shadow:0 6px 16px rgba(0,0,0,.4); }
       .acfb-pin.resolved { --pin:#9aa3ad !important; }
       .acfb-pin.active { box-shadow:0 0 0 4px rgba(43,78,255,.35), 0 2px 8px rgba(0,0,0,.35); }
+      .acfb-draw { position:absolute; inset:0; width:100%; height:100%; z-index:55; pointer-events:none; overflow:visible; }
+      .acfb-draw.drawing { pointer-events:auto; cursor:crosshair !important; }
+      .acfb-draw path { fill:none; stroke-linecap:round; stroke-linejoin:round; vector-effect:non-scaling-stroke; }
+      .acfb-drawing-on [data-section-id]:hover { outline:none !important; }
       .acfb-pin.new { box-shadow:0 0 0 4px rgba(43,78,255,.35), 0 2px 8px rgba(0,0,0,.35); }
     `;
     document.head.appendChild(style);
@@ -100,6 +116,95 @@ export function PreviewBridge({ pageSlug }: { pageSlug: string }) {
       reportAnchor();
     };
 
+    /* ---------- Drawing (pen / highlighter) on a section ---------- */
+    let draw: { on: boolean; sectionId: string | null; tool: "pen" | "highlighter"; color: string } = { on: false, sectionId: null, tool: "pen", color: "#e5484d" };
+    let stroke: { svg: SVGSVGElement; path: SVGPathElement; points: [number, number][] } | null = null;
+    const hostFor = (sectionId: string | null) =>
+      (sectionId && document.querySelector<HTMLElement>(`[data-section-id="${CSS.escape(sectionId)}"]`)) || document.body;
+    const svgNS = "http://www.w3.org/2000/svg";
+    const pathD = (pts: [number, number][]) => pts.map(([x, y], i) => `${i ? "L" : "M"}${x} ${y}`).join(" ");
+    const styleStroke = (path: SVGPathElement, tool: string, color: string) => {
+      path.setAttribute("stroke", color);
+      path.setAttribute("stroke-width", tool === "highlighter" ? "16" : "3");
+      path.setAttribute("stroke-opacity", tool === "highlighter" ? "0.35" : "1");
+    };
+    const overlay = (host: HTMLElement, key: string) => {
+      if (getComputedStyle(host).position === "static") host.style.position = "relative";
+      const svg = document.createElementNS(svgNS, "svg");
+      svg.setAttribute("class", "acfb-draw");
+      svg.setAttribute("viewBox", "0 0 100 100");
+      svg.setAttribute("preserveAspectRatio", "none");
+      svg.dataset.key = key;
+      host.appendChild(svg);
+      return svg;
+    };
+    const drawDrawings = (list: DrawingMsg[]) => {
+      document.querySelectorAll(".acfb-draw").forEach((el) => el.remove());
+      for (const d of list) {
+        const svg = overlay(hostFor(d.sectionId), d.key);
+        for (const s of d.strokes) {
+          const path = document.createElementNS(svgNS, "path");
+          path.setAttribute("d", pathD(s.points));
+          styleStroke(path, s.tool, s.color);
+          svg.appendChild(path);
+        }
+      }
+      applyDrawMode();
+      // A stroke being drawn right now moves onto the redrawn layer (the parent re-sends drawings often).
+      if (stroke) {
+        const svg = document.querySelector<SVGSVGElement>('.acfb-draw[data-key="new"]') ?? overlay(hostFor(draw.sectionId), "new");
+        svg.appendChild(stroke.path);
+        stroke.svg = svg;
+      }
+    };
+    const applyDrawMode = () => {
+      document.documentElement.classList.toggle("acfb-drawing-on", draw.on);
+      let svg = document.querySelector<SVGSVGElement>('.acfb-draw[data-key="new"]');
+      if (draw.on && !svg) svg = overlay(hostFor(draw.sectionId), "new");
+      document.querySelectorAll(".acfb-draw").forEach((el) => el.classList.remove("drawing"));
+      if (draw.on && svg) svg.classList.add("drawing");
+    };
+    const pctIn = (svg: SVGSVGElement, e: PointerEvent): [number, number] | null => {
+      const r = svg.getBoundingClientRect();
+      if (!r.width || !r.height) return null;
+      const x = Math.round(((e.clientX - r.left) / r.width) * 1000) / 10;
+      const y = Math.round(((e.clientY - r.top) / r.height) * 1000) / 10;
+      return Number.isFinite(x) && Number.isFinite(y) ? [Math.min(105, Math.max(-5, x)), Math.min(105, Math.max(-5, y))] : null;
+    };
+    const onDrawDown = (e: PointerEvent) => {
+      const svg = (e.target as Element).closest?.(".acfb-draw.drawing") as SVGSVGElement | null;
+      if (!svg) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const path = document.createElementNS(svgNS, "path");
+      styleStroke(path, draw.tool, draw.color);
+      svg.appendChild(path);
+      const first = pctIn(svg, e);
+      if (!first) return;
+      stroke = { svg, path, points: [first] };
+      svg.setPointerCapture(e.pointerId);
+    };
+    const onDrawMove = (e: PointerEvent) => {
+      if (!stroke) return;
+      const p = pctIn(stroke.svg, e);
+      if (!p) return;
+      const last = stroke.points[stroke.points.length - 1]!;
+      if (Math.hypot(p[0] - last[0], p[1] - last[1]) < 0.25 || stroke.points.length >= 600) return;
+      stroke.points.push(p);
+      stroke.path.setAttribute("d", pathD(stroke.points));
+    };
+    const onDrawUp = () => {
+      if (!stroke) return;
+      const s = stroke;
+      stroke = null;
+      if (s.points.length < 2) {
+        // A tap: make a small dot so it's visible.
+        const [x, y] = s.points[0]!;
+        s.points.push([x + 0.2, y + 0.2]);
+      }
+      post({ type: "acfb:stroke", sectionId: draw.sectionId, tool: draw.tool, color: draw.color, points: s.points });
+    };
+
     const onPointerMove = (e: PointerEvent) => {
       if (!drag || !drag.el.classList.contains("movable")) return;
       if (!drag.moved && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 4) return;
@@ -126,12 +231,23 @@ export function PreviewBridge({ pageSlug }: { pageSlug: string }) {
       if (m?.type === "acfb:mode") {
         document.documentElement.classList.toggle("acfb-commenting", m.comment);
       } else if (m?.type === "acfb:pins") drawPins(m.pins);
+      else if (m?.type === "acfb:drawings") drawDrawings(m.drawings);
+      else if (m?.type === "acfb:draw") {
+        draw = { on: m.on, sectionId: m.sectionId, tool: m.tool, color: m.color };
+        applyDrawMode();
+      }
       else if (m?.type === "acfb:focus") document.querySelector(`[data-section-id="${CSS.escape(m.sectionId)}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
     };
 
     const onClick = (e: MouseEvent) => {
       // Clicks on pins select / move them; they never start a new comment.
       if ((e.target as HTMLElement).closest(".acfb-pin")) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      // While drawing, clicks belong to the pen.
+      if (draw.on) {
         e.preventDefault();
         e.stopPropagation();
         return;
@@ -159,6 +275,9 @@ export function PreviewBridge({ pageSlug }: { pageSlug: string }) {
     document.addEventListener("click", onClick, true);
     document.addEventListener("pointermove", onPointerMove);
     document.addEventListener("pointerup", onPointerUp);
+    document.addEventListener("pointerdown", onDrawDown, true);
+    document.addEventListener("pointermove", onDrawMove);
+    document.addEventListener("pointerup", onDrawUp);
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("resize", onScroll);
     return () => {
@@ -166,6 +285,9 @@ export function PreviewBridge({ pageSlug }: { pageSlug: string }) {
       document.removeEventListener("click", onClick, true);
       document.removeEventListener("pointermove", onPointerMove);
       document.removeEventListener("pointerup", onPointerUp);
+      document.removeEventListener("pointerdown", onDrawDown, true);
+      document.removeEventListener("pointermove", onDrawMove);
+      document.removeEventListener("pointerup", onDrawUp);
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", onScroll);
       style.remove();

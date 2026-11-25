@@ -20,12 +20,14 @@ import type { Answers } from "@acfb/industries";
 import { signPreviewToken } from "@acfb/shared/sign";
 import {
   and,
+  assets,
   db,
   designComments,
   designs,
   desc,
   eq,
   formSubmissions,
+  inArray,
   isNull,
   max,
   projects,
@@ -118,7 +120,35 @@ export async function createDesignVersion(input: CreateDesignInput): Promise<Cre
       const rank = { high: 0, medium: 1, low: 2, none: 3 } as const;
       open.sort((a, b) => rank[a.priority] - rank[b.priority]);
       if (open.length === 0) throw new Error("There are no open comments to apply");
-      const res = await reviseDesignWithAI(prev.spec, open.map((c) => ({ pageSlug: c.pageSlug, sectionId: c.sectionId, note: `${c.priority !== "none" ? `[${c.priority.toUpperCase()} priority] ` : ""}${c.body}\n(${deviceNote(c.anchor?.viewport)})` })), brief);
+      // Reviewer's attached images go to the AI with their comment (up to 3 per comment, ≤4 MB each).
+      const notes = await Promise.all(
+        open.map(async (c) => {
+          const images: { data: Uint8Array; mediaType: string }[] = [];
+          const imgs = (c.attachments ?? []).filter((a) => /^image\/(png|jpeg|webp|gif)$/.test(a.mime) && a.bytes <= 4 * 1024 * 1024).slice(0, 3);
+          if (imgs.length) {
+            const rows = await db.query.assets.findMany({ where: and(eq(assets.projectId, project.id), inArray(assets.id, imgs.map((a) => a.assetId))) });
+            for (const r of rows) {
+              try {
+                images.push({ data: await getObjectBytes(r.storageKey), mediaType: r.mime });
+              } catch {
+                /* a missing file just means the AI sees the text only */
+              }
+            }
+          }
+          const extras = [
+            deviceNote(c.anchor?.viewport),
+            c.drawing?.strokes.length ? "The reviewer also drew on the design to mark the exact spot: keep the change to that area." : "",
+            (c.attachments ?? []).some((a) => a.mime === "application/pdf") ? "A PDF was attached for the design team (not readable here)." : "",
+          ].filter(Boolean);
+          return {
+            pageSlug: c.pageSlug,
+            sectionId: c.sectionId,
+            note: `${c.priority !== "none" ? `[${c.priority.toUpperCase()} priority] ` : ""}${c.body}\n(${extras.join(" ")})`,
+            images,
+          };
+        }),
+      );
+      const res = await reviseDesignWithAI(prev.spec, notes, brief);
       spec = res.spec;
       issues = [...res.issues, ...res.summary.map((s) => ({ level: "warning" as const, path: "revision", message: s }))];
       usage = toUsage(res.usage, "revision");

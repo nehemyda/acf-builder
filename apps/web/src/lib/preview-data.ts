@@ -29,6 +29,8 @@ export async function loadPreviewComments(designId: string, viewer: CommentViewe
       resolved: Boolean(c.resolvedAt),
       priority: c.priority,
       edited: Boolean(c.editedAt),
+      attachments: c.attachments ?? [],
+      drawing: c.drawing ?? null,
       // Only in the current round: comments already sent for changes are frozen.
       canChange: mine && c.round === revisionRound,
     };

@@ -6,7 +6,7 @@ import { z } from "zod";
 import { and, approvals, db, designComments, designs, eq, projects, sql, writeAudit } from "@acfb/db";
 import { clientApprovalRequired } from "@acfb/db/settings";
 import { isAdmin, isStaff } from "@acfb/shared";
-import { applyCommentOp, commentOp, type CommentOp } from "@/lib/comment-ops";
+import { applyCommentOp, commentExtras, commentOp, type CommentOp } from "@/lib/comment-ops";
 import { addCommentAs, approveDesignAs, approvePageAs, PRIORITIES, requestChangesAs } from "@/lib/review-core";
 import { getAccessibleProject, requireUser } from "@/lib/session";
 import { transitionProject } from "@/lib/temporal";
@@ -33,7 +33,11 @@ function done(projectId: string): Result {
   return { ok: true };
 }
 
-const fail = (e: unknown): Result => ({ ok: false, error: (e as Error).message });
+const fail = (e: unknown): Result => ({
+  ok: false,
+  // Name the field that failed (e.g. "drawing.strokes.1.points") instead of a bare "check the form".
+  error: e instanceof z.ZodError ? `Couldn't save: ${e.issues[0]?.path.join(".") || "input"} — ${e.issues[0]?.message ?? "invalid"}` : (e as Error).message,
+});
 
 /* ---------- Comments ---------- */
 
@@ -45,6 +49,7 @@ const commentInput = z.object({
   anchor: z.object({ xPct: z.number().min(0).max(100), yPct: z.number().min(0).max(100), viewport: z.number().int().min(200).max(4000) }).nullable(),
   body: z.string().trim().min(1).max(2000),
   priority: z.enum(PRIORITIES).optional(),
+  ...commentExtras,
 });
 
 export async function addComment(input: z.input<typeof commentInput>): Promise<Result> {

@@ -373,6 +373,18 @@ export const designs = pgTable(
   (t) => [uniqueIndex("designs_project_version_uq").on(t.projectId, t.version)],
 );
 
+export interface CommentAttachment {
+  assetId: string;
+  name: string;
+  mime: string;
+  bytes: number;
+}
+
+export interface CommentDrawing {
+  sectionId: string | null;
+  strokes: { tool: "pen" | "highlighter"; color: string; points: [number, number][] }[];
+}
+
 export const commentPriorityEnum = pgEnum("comment_priority", ["none", "low", "medium", "high"]);
 
 export const designComments = pgTable(
@@ -401,6 +413,10 @@ export const designComments = pgTable(
     resolvedInDesignId: uuid("resolved_in_design_id"),
     /** markup.io-style priority; the AI applies high-priority comments first. */
     priority: commentPriorityEnum("priority").notNull().default("none"),
+    /** Files attached to the comment (assets, tag "comment"). Images also go to the AI. */
+    attachments: jsonb("attachments").$type<CommentAttachment[]>().notNull().default([]),
+    /** Pen / highlighter marks drawn on the design, in % of the section box (like pins). */
+    drawing: jsonb("drawing").$type<CommentDrawing>(),
     editedAt: timestamp("edited_at", { withTimezone: true }),
     /** Soft delete: hidden everywhere, kept for History (and Undo). */
     deletedAt: timestamp("deleted_at", { withTimezone: true }),

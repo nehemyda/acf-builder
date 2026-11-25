@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { z } from "zod";
 import { db, eq, reviewLinks, withDbContext, writeAudit } from "@acfb/db";
-import { applyCommentOp, commentOp, type CommentOp } from "@/lib/comment-ops";
+import { applyCommentOp, commentExtras, commentOp, type CommentOp } from "@/lib/comment-ops";
 import { addCommentAs, approveDesignAs, approvePageAs, PRIORITIES, requestChangesAs, type Actor, type Result } from "@/lib/review-core";
 import { getGuest, resolveReviewLink, setGuest } from "@/lib/review-links";
 
@@ -37,7 +37,11 @@ function done(token: string, projectId: string): Result {
   return { ok: true };
 }
 
-const fail = (e: unknown): Result => ({ ok: false, error: e instanceof z.ZodError ? "Please check the form." : (e as Error).message });
+const fail = (e: unknown): Result => ({
+  ok: false,
+  // Name the field that failed (e.g. "drawing.strokes.1.points") instead of a bare "check the form".
+  error: e instanceof z.ZodError ? `Couldn't save: ${e.issues[0]?.path.join(".") || "input"} — ${e.issues[0]?.message ?? "invalid"}` : (e as Error).message,
+});
 
 const guestInput = z.object({
   name: z.string().trim().min(2, "Please enter your name.").max(80),
@@ -78,6 +82,7 @@ const commentInput = z.object({
   anchor: z.object({ xPct: z.number().min(0).max(100), yPct: z.number().min(0).max(100), viewport: z.number().int().min(200).max(4000) }).nullable(),
   body: z.string().trim().min(1).max(2000),
   priority: z.enum(PRIORITIES).optional(),
+  ...commentExtras,
 });
 
 export async function guestAddComment(token: string, input: z.input<typeof commentInput>): Promise<Result> {
