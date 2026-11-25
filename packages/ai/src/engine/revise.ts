@@ -43,7 +43,7 @@ Based on the above, return the full revised section (same node ids where nodes a
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const text = `${attempt === 0 ? prompt : `${prompt}\n\nYour previous attempt was invalid:\n${problems.map((p) => `- ${p}`).join("\n")}`}${
-        ctx.images?.length ? `\n\nThe reviewer attached ${ctx.images.length} reference image(s), shown after this text: use them to understand the feedback (style, layout, example). Don't copy text or logos from them.` : ""
+        ctx.images?.length ? `\n\n${ctx.images.length} image(s) follow: screenshots of the pinned spot (a red numbered pin marks it) and any reference images the reviewer attached. Use them to understand the feedback (where, style, layout, example). Don't copy text or logos from reference images.` : ""
       }\n\n${OUTPUT_FORMAT}`;
       const raw = await ai.json(knowledge("section"), ctx.images?.length ? { text, images: ctx.images } : text);
       const wire = parseWire(raw);

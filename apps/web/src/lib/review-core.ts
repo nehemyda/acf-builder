@@ -3,7 +3,8 @@ import { headers } from "next/headers";
 import { and, approvals, assets, db, designComments, designs, eq, inArray, isNull, writeAudit, type CommentAttachment, type CommentDrawing, type schema } from "@acfb/db";
 import { isAdmin, type ProjectStatus, type Role } from "@acfb/shared";
 import type { CurrentUser } from "@/lib/session";
-import { transitionProject } from "@/lib/temporal";
+import { randomUUID } from "node:crypto";
+import { startWorkflow, transitionProject } from "@/lib/temporal";
 
 /**
  * Design-review rules shared by signed-in users (/preview) and guests with a public review
@@ -93,7 +94,7 @@ export async function addCommentAs(a: Actor, p: Project, data: CommentData): Pro
   const { attachmentIds, drawing, ...rest } = data;
   const attachments = await ownAttachments(a, p, attachmentIds ?? []);
   if ("error" in attachments) return { ok: false, error: attachments.error };
-  await db.insert(designComments).values({
+  const [row] = await db.insert(designComments).values({
     ...rest,
     priority: data.priority ?? "none",
     attachments,
@@ -101,8 +102,18 @@ export async function addCommentAs(a: Actor, p: Project, data: CommentData): Pro
     projectId: p.id,
     ...commentAuthor(a),
     round: p.revisionRound,
-  });
+  }).returning({ id: designComments.id });
+  if (row && data.anchor) void shootLater(row.id);
   return { ok: true };
+}
+
+/** Screenshot of the pinned spot, taken by the worker (commentShotWorkflow). Best effort: never blocks the comment. */
+async function shootLater(commentId: string) {
+  try {
+    await startWorkflow("commentShotWorkflow", `cshot-${commentId}-${randomUUID()}`, { commentId });
+  } catch (e) {
+    console.warn("[comments] screenshot not started:", (e as Error).message);
+  }
 }
 
 /* ---------- Changing a comment (markup.io style: edit, move the pin, delete + undo) ---------- */
@@ -164,6 +175,7 @@ export async function moveCommentAs(a: Actor, p: Project, commentId: string, to:
   const anchor = { xPct: to.xPct, yPct: to.yPct, viewport: r.c.anchor.viewport };
   await db.update(designComments).set({ anchor, sectionId: to.sectionId }).where(eq(designComments.id, r.c.id));
   await auditComment(a, p, "comment.moved", r.c, { anchor, sectionId: to.sectionId });
+  void shootLater(r.c.id);
   return { ok: true };
 }
 

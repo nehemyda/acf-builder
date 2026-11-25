@@ -375,6 +375,11 @@ export async function wpSyncWorkflow({ projectId, actorId }: { projectId: string
   return { changes: r.changes.length, designId: r.designId };
 }
 
+/** Screenshot of a design comment's spot (pin + drawing marked), shown with the comment and sent to the AI. */
+export async function commentShotWorkflow({ commentId }: { commentId: string }): Promise<{ ok: boolean; skipped?: string }> {
+  return site.shootComment({ commentId });
+}
+
 /* ---------------- AI edit agent (Phase 4) ---------------- */
 
 const agent = wf.proxyActivities<typeof activities>({

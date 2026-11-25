@@ -31,6 +31,11 @@ export async function loadPreviewComments(designId: string, viewer: CommentViewe
       edited: Boolean(c.editedAt),
       attachments: c.attachments ?? [],
       drawing: c.drawing ?? null,
+      // Only if it still matches the pin (a moved pin gets a new one shortly).
+      screenshot:
+        c.screenshot && c.anchor && c.screenshot.anchor?.xPct === c.anchor.xPct && c.screenshot.anchor?.yPct === c.anchor.yPct
+          ? { assetId: c.screenshot.assetId, width: c.screenshot.width, height: c.screenshot.height, pin: c.screenshot.pin ?? null }
+          : null,
       // Only in the current round: comments already sent for changes are frozen.
       canChange: mine && c.round === revisionRound,
     };

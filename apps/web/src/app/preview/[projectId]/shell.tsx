@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  AlertTriangle, Check, CheckCircle2, ChevronLeft, Circle, Copy, Eraser, FileText, Flag, Hammer, Highlighter, Link2, Loader2, Monitor, MessageSquarePlus, Paperclip, Pencil, PenLine, RefreshCw, Send, Smile, Trash2, Undo, X,
+  AlertTriangle, Camera, Check, CheckCircle2, ChevronLeft, Circle, Copy, Eraser, FileText, Flag, Hammer, Highlighter, Link2, Loader2, Monitor, MessageSquarePlus, Paperclip, Pencil, PenLine, RefreshCw, Send, Smile, Trash2, Undo, X,
   Smartphone, Sparkles, Tablet, Undo2, UserRound, Wand2,
 } from "lucide-react";
 import { DEVICE_LABELS, deviceForViewport, isAdmin, isStaff, STATUS_LABELS, type Device, type ProjectStatus, type Role } from "@acfb/shared";
@@ -29,6 +29,8 @@ export interface PreviewComment {
   edited: boolean;
   attachments: CommentAttachment[];
   drawing: CommentDrawing | null;
+  /** The pinned spot, captured by the worker a few seconds after the comment (null until then). */
+  screenshot: { assetId: string; width: number; height: number; pin: { x: number; y: number } | null } | null;
   /** The viewer may edit / move / delete it (their own, or Admin; current round only). */
   canChange: boolean;
 }
@@ -476,6 +478,18 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
   const [undo, setUndo] = useState<{ id: string; n: number } | null>(null);
+  // Screenshots arrive a few seconds after a comment (or a moved pin): refresh until they're in.
+  const [lightbox, setLightbox] = useState<{ url: string; alt: string } | null>(null);
+  const waitingShots = comments.some((c) => c.anchor && !c.screenshot && Date.now() - new Date(c.createdAt).getTime() < 3 * 60_000);
+  const [shotPolls, setShotPolls] = useState(0);
+  useEffect(() => {
+    if (!waitingShots || shotPolls > 40) return;
+    const t = setTimeout(() => {
+      setShotPolls((n) => n + 1);
+      router.refresh();
+    }, 3000);
+    return () => clearTimeout(t);
+  }, [waitingShots, shotPolls, router]);
   // An unsaved pin belongs to the layout and page it was placed on.
   useEffect(() => setPending(null), [device, slug]);
   // Drawing on the new comment (✏️): strokes in % of the pin's section.
@@ -618,6 +632,11 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      // Esc closes an enlarged screenshot first (and only that).
+      if (e.key === "Escape" && lightbox) {
+        setLightbox(null);
+        return;
+      }
       if (e.key === "Escape" && commentMode) {
         setCommentMode(false);
         setPending(null);
@@ -631,7 +650,7 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [canComment, commentMode, gate]);
+  }, [canComment, commentMode, gate, lightbox]);
 
   const run = (fn: () => Promise<{ ok: boolean; error?: string }>, after?: () => void) =>
     start(async () => {
@@ -899,6 +918,35 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
                         {c.edited && <span className="ml-1 text-[11px] text-muted">(edited)</span>}
                       </p>
                     )}
+                    {c.anchor && (c.screenshot || Date.now() - new Date(c.createdAt).getTime() < 3 * 60_000) && (
+                      <div className="mt-2">
+                        {c.screenshot ? (
+                          <button
+                            type="button"
+                            title="See where this comment is (click to enlarge)"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setLightbox({ url: assetUrl(c.screenshot!.assetId), alt: `Where comment ${comments.indexOf(c) + 1} is` });
+                            }}
+                            className="group relative block w-full cursor-zoom-in overflow-hidden rounded-md border border-border bg-background"
+                          >
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={assetUrl(c.screenshot.assetId)} alt={`Where comment ${comments.indexOf(c) + 1} is`} className="max-h-36 w-full object-cover"
+                              // Frame the thumbnail on the pin, not the middle of the screenshot.
+                              style={{ objectPosition: c.screenshot.pin ? `${(c.screenshot.pin.x / c.screenshot.width) * 100}% ${(c.screenshot.pin.y / c.screenshot.height) * 100}%` : "center" }}
+                              loading="lazy"
+                            />
+                            <span className="absolute bottom-1 left-1 flex items-center gap-1 rounded bg-black/60 px-1.5 py-0.5 text-[10px] text-white">
+                              <Camera size={10} /> Where
+                            </span>
+                          </button>
+                        ) : (
+                          <span className="flex h-10 items-center justify-center gap-1.5 rounded-md border border-dashed border-border text-[11px] text-muted">
+                            <Loader2 size={12} className="animate-spin" /> Taking screenshot…
+                          </span>
+                        )}
+                      </div>
+                    )}
                     {c.attachments.length > 0 && (
                       <div className="mt-2 flex flex-wrap gap-1.5">
                         {c.attachments.map((a) => (
@@ -1045,6 +1093,15 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
           </div>
         </aside>
       </div>
+      {lightbox && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-6" role="dialog" aria-modal="true" aria-label={lightbox.alt} onClick={() => setLightbox(null)}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={lightbox.url} alt={lightbox.alt} className="max-h-full max-w-full rounded-lg shadow-2xl" />
+          <button type="button" className="absolute right-4 top-4 grid h-9 w-9 cursor-pointer place-items-center rounded-full bg-white/90 text-black" aria-label="Close" onClick={() => setLightbox(null)}>
+            <X size={18} />
+          </button>
+        </div>
+      )}
       {guest && identify && (
         <IdentifyDialog
           token={guest.token}

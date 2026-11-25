@@ -124,6 +124,17 @@ export async function createDesignVersion(input: CreateDesignInput): Promise<Cre
       const notes = await Promise.all(
         open.map(async (c) => {
           const images: { data: Uint8Array; mediaType: string }[] = [];
+          // The worker's screenshot of the pinned spot comes first: the AI sees exactly where.
+          if (c.screenshot) {
+            const shot = await db.query.assets.findFirst({ where: and(eq(assets.id, c.screenshot.assetId), eq(assets.projectId, project.id)) });
+            if (shot) {
+              try {
+                images.push({ data: await getObjectBytes(shot.storageKey), mediaType: shot.mime });
+              } catch {
+                /* no screenshot: text only */
+              }
+            }
+          }
           const imgs = (c.attachments ?? []).filter((a) => /^image\/(png|jpeg|webp|gif)$/.test(a.mime) && a.bytes <= 4 * 1024 * 1024).slice(0, 3);
           if (imgs.length) {
             const rows = await db.query.assets.findMany({ where: and(eq(assets.projectId, project.id), inArray(assets.id, imgs.map((a) => a.assetId))) });
@@ -137,6 +148,7 @@ export async function createDesignVersion(input: CreateDesignInput): Promise<Cre
           }
           const extras = [
             deviceNote(c.anchor?.viewport),
+            c.screenshot ? "The first image is a screenshot of the spot: the red numbered pin marks exactly where the reviewer clicked." : "",
             c.drawing?.strokes.length ? "The reviewer also drew on the design to mark the exact spot: keep the change to that area." : "",
             (c.attachments ?? []).some((a) => a.mime === "application/pdf") ? "A PDF was attached for the design team (not readable here)." : "",
           ].filter(Boolean);

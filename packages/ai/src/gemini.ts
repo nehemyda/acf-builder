@@ -355,7 +355,7 @@ export interface RevisionNote {
 /** Adds the reviewer's attached images (if any) to a prompt. */
 function withImages(text: string, images?: { data: Uint8Array; mediaType: string }[]): string | { text: string; images: PromptImage[] } {
   if (!images?.length) return text;
-  return { text: `${text}\n\nThe reviewer attached ${images.length} reference image(s), shown after this text: use them to understand the feedback (style, layout, example). Don't copy text or logos from them.`, images };
+  return { text: `${text}\n\n${images.length} image(s) follow: screenshots of the pinned spot (a red numbered pin marks it) and any reference images the reviewer attached. Use them to understand the feedback (where, style, layout, example). Don't copy text or logos from reference images.`, images };
 }
 
 export async function reviseDesignWithAI(spec: DesignSpec, notes: RevisionNote[], input: DesignInput, opts: { fast?: boolean } = {}): Promise<GenerateResult & { summary: string[] }> {
@@ -376,7 +376,7 @@ export async function reviseDesignWithAI(spec: DesignSpec, notes: RevisionNote[]
     for (const n of list) {
       if (n.sectionId && ids.has(n.sectionId)) {
         perSection.set(n.sectionId, [...(perSection.get(n.sectionId) ?? []), n.note]);
-        if (n.images?.length) sectionImages.set(n.sectionId, [...(sectionImages.get(n.sectionId) ?? []), ...n.images].slice(0, 4));
+        if (n.images?.length) sectionImages.set(n.sectionId, [...(sectionImages.get(n.sectionId) ?? []), ...n.images].slice(0, 6));
       } else loose.push(n.note);
     }
 

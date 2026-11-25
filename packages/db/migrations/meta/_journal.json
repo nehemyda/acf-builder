@@ -78,6 +78,13 @@
       "when": 1795632864041,
       "tag": "0010_comment_attachments_drawing",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1795633475796,
+      "tag": "0011_comment_screenshot",
+      "breakpoints": true
     }
   ]
 }

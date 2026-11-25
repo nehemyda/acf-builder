@@ -385,6 +385,17 @@ export interface CommentDrawing {
   strokes: { tool: "pen" | "highlighter"; color: string; points: [number, number][] }[];
 }
 
+export interface CommentScreenshot {
+  assetId: string;
+  width: number;
+  height: number;
+  /** Where the pin is inside the screenshot (px), to frame thumbnails on it. */
+  pin?: { x: number; y: number };
+  /** Anchor it was taken for (a moved pin gets a new screenshot). */
+  anchor: { xPct: number; yPct: number; viewport: number } | null;
+  takenAt: string;
+}
+
 export const commentPriorityEnum = pgEnum("comment_priority", ["none", "low", "medium", "high"]);
 
 export const designComments = pgTable(
@@ -417,6 +428,8 @@ export const designComments = pgTable(
     attachments: jsonb("attachments").$type<CommentAttachment[]>().notNull().default([]),
     /** Pen / highlighter marks drawn on the design, in % of the section box (like pins). */
     drawing: jsonb("drawing").$type<CommentDrawing>(),
+    /** Screenshot of the spot (pin + drawing marked), taken by the worker right after the comment. */
+    screenshot: jsonb("screenshot").$type<CommentScreenshot>(),
     editedAt: timestamp("edited_at", { withTimezone: true }),
     /** Soft delete: hidden everywhere, kept for History (and Undo). */
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
