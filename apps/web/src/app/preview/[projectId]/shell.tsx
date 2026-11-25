@@ -515,7 +515,28 @@ export function PreviewShell({ project, viewer, design, versions, comments, appl
   const frameWrap = useRef<HTMLDivElement>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState("");
+  useEffect(() => {
+    composingRef.current = Boolean(pending) || editingId !== null;
+  });
   const [undo, setUndo] = useState<{ id: string; n: number } | null>(null);
+  // Keep the review in step with the project: the team may send a new version or close comments
+  // while this page is open. Refresh every 20 s and when the tab is back in front — but never while
+  // someone is writing a comment.
+  const composingRef = useRef(false);
+  useEffect(() => {
+    const refresh = () => {
+      if (!composingRef.current && document.visibilityState === "visible") router.refresh();
+    };
+    const t = setInterval(refresh, 20_000);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [router]);
+
   // Screenshots arrive a few seconds after a comment (or a moved pin): refresh until they're in.
   const [lightbox, setLightbox] = useState<{ url: string; alt: string } | null>(null);
   const waitingShots = comments.some((c) => c.anchor && !c.screenshot && Date.now() - new Date(c.createdAt).getTime() < 3 * 60_000);
@@ -581,10 +602,15 @@ export function PreviewShell({ project, viewer, design, versions, comments, appl
       // Guests upload under their link, where their name cookie applies.
       const res = await fetch(guest ? `/r/${guest.token}/files` : "/api/comment-files", { method: "POST", body: fd });
       const json = (await res.json().catch(() => ({}))) as Partial<CommentAttachment> & { error?: string };
+      if (res.status === 409) {
+        // Comments closed meanwhile (e.g. the team is making a new version): show the current stage.
+        setPending(null);
+        router.refresh();
+      }
       if (!res.ok || !json.assetId) throw new Error(json.error ?? "Upload failed");
       return json as CommentAttachment;
     },
-    [guest, project.id],
+    [guest, project.id, router],
   );
   useEffect(() => {
     if (!undo) return;
@@ -743,7 +769,15 @@ export function PreviewShell({ project, viewer, design, versions, comments, appl
     start(async () => {
       setError(null);
       const res = await fn();
-      if (!res.ok) return setError(res.error ?? "Something went wrong");
+      if (!res.ok) {
+        setError(res.error ?? "Something went wrong");
+        // The stage may have changed while this page was open (e.g. a new version is being made).
+        if (/closed|shared with you|new version|stage/i.test(res.error ?? "")) {
+          setPending(null);
+          router.refresh();
+        }
+        return;
+      }
       after?.();
       router.refresh();
     });

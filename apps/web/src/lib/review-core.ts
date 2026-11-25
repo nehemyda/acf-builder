@@ -70,9 +70,29 @@ export interface CommentData {
 }
 
 /** May this person comment right now? (Shared by comments and file uploads.) */
+/** Why a client can't comment right now, in words they'll understand. */
+function closedReason(status: ProjectStatus): string {
+  switch (status) {
+    case "design_internal_review":
+    case "design_generating":
+    case "design_revision":
+      return "The design team is preparing a new version. You'll be able to comment as soon as it's shared with you.";
+    case "design_approved":
+    case "provisioning":
+    case "building":
+    case "qa":
+    case "qa_failed":
+    case "ready_for_launch":
+    case "live":
+      return "This design has been approved, so comments are closed.";
+    default:
+      return "Comments are closed at this stage.";
+  }
+}
+
 export function canCommentNow(a: Actor, p: Project): Result {
-  if (!COMMENTABLE.includes(p.status)) return { ok: false, error: "Comments are closed for this stage." };
-  if (role(a) === "client" && p.status !== "design_client_review") return { ok: false, error: "You can comment once the preview is shared with you." };
+  if (!COMMENTABLE.includes(p.status)) return { ok: false, error: closedReason(p.status) };
+  if (role(a) === "client" && p.status !== "design_client_review") return { ok: false, error: closedReason(p.status) };
   return { ok: true };
 }
 
@@ -143,9 +163,8 @@ async function changeable(a: Actor, p: Project, commentId: string, opts: { delet
   if (!ownsComment(a, c)) return { ok: false, error: "You can only change your own comments." };
   if (Boolean(c.deletedAt) !== Boolean(opts.deleted)) return { ok: false, error: opts.deleted ? "This comment isn't deleted." : "This comment was deleted." };
   if (c.designId !== p.currentDesignId || c.round !== p.revisionRound) return { ok: false, error: "This comment was already sent for changes and can't be changed now." };
-  if (!COMMENTABLE.includes(p.status) || (role(a) === "client" && p.status !== "design_client_review")) {
-    return { ok: false, error: "Comments are closed for this stage." };
-  }
+  const open = canCommentNow(a, p);
+  if (!open.ok) return open;
   return { ok: true, c };
 }
 
