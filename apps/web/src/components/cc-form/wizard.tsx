@@ -77,6 +77,20 @@ export function CCFormWizard({
     return () => window.removeEventListener("beforeunload", warn);
   }, [staffMode, unsaved]);
 
+  // Ctrl/Cmd+S saves (staff mode).
+  const saveRef = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    if (!staffMode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        saveRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [staffMode]);
+
   const staffSave = () =>
     startStaffSave(async () => {
       setSubmitErr(null);
@@ -108,30 +122,55 @@ export function CCFormWizard({
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
+  useEffect(() => {
+    saveRef.current = () => {
+      if (unsaved && !staffSaving) staffSave();
+    };
+  });
+
   return (
+    <>
+    {staffMode && (
+      // Always-visible save bar (sticks under the app header while scrolling).
+      <div className="sticky top-[57px] z-10 -mx-4 mb-4 border-b border-border bg-surface/95 px-4 py-2.5 backdrop-blur">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-2 text-sm">
+            {staffSaving ? (
+              <span className="flex items-center gap-1.5 text-muted">
+                <Loader2 size={14} className="animate-spin" /> Saving…
+              </span>
+            ) : unsaved ? (
+              <span className="flex items-center gap-1.5 font-medium text-warning">
+                <span className="h-2 w-2 rounded-full bg-warning" /> Unsaved changes
+              </span>
+            ) : staffSaved ? (
+              <span className="flex items-center gap-1.5 text-success">
+                <Check size={14} /> Saved as version {staffSaved.version}
+                {staffSaved.changed.length ? ` · ${staffSaved.changed.length} field${staffSaved.changed.length === 1 ? "" : "s"} changed` : " · nothing changed"}
+              </span>
+            ) : (
+              <span className="text-muted">No changes yet</span>
+            )}
+            {submitErr && <span className="truncate text-danger">{submitErr}</span>}
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="hidden text-xs text-muted sm:inline">⌘S / Ctrl+S</span>
+            <Button size="sm" disabled={staffSaving || !unsaved} onClick={staffSave}>
+              {staffSaving ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />} Save changes
+            </Button>
+          </div>
+        </div>
+      </div>
+    )}
     <div className="grid gap-6 lg:grid-cols-[260px_1fr]">
       {/* Step list */}
-      <aside className="lg:sticky lg:top-20 lg:self-start">
+      <aside className={cn("lg:sticky lg:self-start", staffMode ? "lg:top-32" : "lg:top-20")}>
         <Card className="p-4">
           <div className="mb-1 flex items-center justify-between text-sm">
             <span className="font-medium">Completeness</span>
             <span className="font-semibold">{completeness.score}%</span>
           </div>
           <ProgressBar value={completeness.score} />
-          {staffMode && (
-            <div className="mt-3 space-y-2">
-              <Button className="w-full" size="sm" disabled={staffSaving || !unsaved} onClick={staffSave}>
-                {staffSaving ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />} {staffSaving ? "Saving…" : unsaved ? "Save changes" : "No unsaved changes"}
-              </Button>
-              {staffSaved && (
-                <p className="text-xs text-success">
-                  Saved as version {staffSaved.version}
-                  {staffSaved.changed.length ? ` · ${staffSaved.changed.length} field${staffSaved.changed.length === 1 ? "" : "s"} changed` : " · nothing changed"}
-                </p>
-              )}
-              {submitErr && <p className="text-xs text-danger">{submitErr}</p>}
-            </div>
-          )}
           <div className={cn("mt-2 flex h-4 items-center gap-1 text-xs text-muted", staffMode && "hidden")}>
             {save === "saving" && (
               <>
@@ -316,5 +355,6 @@ export function CCFormWizard({
         </div>
       </div>
     </div>
+    </>
   );
 }
