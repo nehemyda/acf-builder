@@ -367,6 +367,7 @@ Based on the above, plan the pages.`,
         photos: photoList,
         photoIds,
         links,
+        primaryAction: starter.global.header.fields.cta ?? { label: "Get in touch", url: "/contact" },
         instructions: opts.instructions,
         cards: direction.cards,
         issues,
@@ -433,6 +434,8 @@ interface SectionJob {
   photos: string[];
   photoIds: Set<string>;
   links: string[];
+  /** The site's main button (from the client's main goal) — the header uses the same one. */
+  primaryAction: { label: string; url: string };
   instructions?: string;
   cards: Cards;
   issues: SpecIssue[];
@@ -467,7 +470,8 @@ ${exText}
 ${job.brief}
 
 Client photos you may use as "img" (id): ${job.photos.length ? job.photos.join("; ") : "none — use stock searches (3–6 concrete words)"}
-Site links: ${job.links.join(", ")}${job.instructions ? `\nAdmin instructions: ${job.instructions}` : ""}
+Site links: ${job.links.join(", ")}
+Main action (the client's goal — use exactly this for the primary button, never an action the business doesn't offer): "${job.primaryAction.label}" → ${job.primaryAction.url}${job.instructions ? `\nAdmin instructions: ${job.instructions}` : ""}
 ${fix ? `\n## Your previous attempt had problems — fix them\n${fix.problems.map((p) => `- ${p}`).join("\n")}\nPrevious attempt: ${JSON.stringify(fix.previous).slice(0, 6000)}\n` : ""}
 Based on the above, design this one section as a flat node list (ids n1, n2…, parents before children).
 Real copy only: write finished, specific copy in the business's voice; missing facts → [[NEEDS CONTENT: …]].`;

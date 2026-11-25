@@ -21,7 +21,9 @@ type InMsg = { type: "acfb:mode"; comment: boolean } | { type: "acfb:pins"; pins
  */
 export function PreviewBridge({ pageSlug }: { pageSlug: string }) {
   useEffect(() => {
-    let commentMode = false;
+    // Comment mode lives on <html> (the class that also draws the crosshair/outline), not in this
+    // closure: React may run this effect twice, and the second run must not forget the mode.
+    const isCommenting = () => document.documentElement.classList.contains("acfb-commenting");
     const post = (msg: unknown) => window.parent?.postMessage(msg, window.location.origin);
     post({ type: "acfb:page", slug: pageSlug });
 
@@ -62,14 +64,13 @@ export function PreviewBridge({ pageSlug }: { pageSlug: string }) {
       if (e.origin !== window.location.origin) return;
       const m = e.data;
       if (m?.type === "acfb:mode") {
-        commentMode = m.comment;
-        document.documentElement.classList.toggle("acfb-commenting", commentMode);
+        document.documentElement.classList.toggle("acfb-commenting", m.comment);
       } else if (m?.type === "acfb:pins") drawPins(m.pins);
       else if (m?.type === "acfb:focus") document.querySelector(`[data-section-id="${CSS.escape(m.sectionId)}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
     };
 
     const onClick = (e: MouseEvent) => {
-      if (!commentMode) return;
+      if (!isCommenting()) return;
       e.preventDefault();
       e.stopPropagation();
       const target = (e.target as HTMLElement).closest<HTMLElement>("[data-section-id]");

@@ -48,14 +48,35 @@ function tokensFor(input: DesignInput, preset: IndustryPreset): Tokens {
   };
 }
 
-function primaryCta(input: DesignInput, hasContact: boolean) {
+/**
+ * The site's main button (header, closing CTA) follows the client's main goal from the CC form
+ * ("goals.main"), not just the industry: a walk-in café that wants visits gets "Get directions",
+ * not "Reserve a table".
+ */
+export function primaryCta(input: DesignInput, hasContact: boolean): { label: string; url: string } {
   const g = input.goals.main;
-  if (input.goals.bookingUrl && (g === "bookings" || g === "online_orders")) {
-    return { label: g === "online_orders" ? "Order online" : "Book now", url: input.goals.bookingUrl };
+  const b = input.business;
+  const contact = hasContact ? "/contact" : "/";
+  const booking = b.industry === "law" ? "Free consultation" : b.industry === "restaurant" ? "Reserve a table" : "Book appointment";
+  switch (g) {
+    case "bookings":
+      return { label: input.goals.bookingUrl ? (b.industry === "restaurant" ? "Reserve a table" : "Book now") : booking, url: input.goals.bookingUrl ?? contact };
+    case "online_orders":
+      return input.goals.bookingUrl ? { label: "Order online", url: input.goals.bookingUrl } : { label: "Order now", url: contact };
+    case "phone_calls":
+      if (b.phone) return { label: `Call ${b.phone}`.slice(0, 30), url: `tel:${b.phone.replace(/[^+\d]/g, "")}` };
+      return { label: "Call us", url: contact };
+    case "visit_location":
+      if (b.address) {
+        const q = encodeURIComponent(`${b.name}, ${b.address.replace(/\n+/g, ", ")}`);
+        return { label: "Get directions", url: `https://www.google.com/maps/search/?api=1&query=${q}`.slice(0, 300) };
+      }
+      return { label: "Visit us", url: contact };
+    case "contact_form_leads":
+      return { label: b.industry === "law" ? "Free consultation" : "Get in touch", url: contact };
+    default:
+      return { label: booking, url: contact };
   }
-  if (g === "phone_calls" && input.business.phone) return { label: `Call ${input.business.phone}`.slice(0, 30), url: `tel:${input.business.phone.replace(/[^+\d]/g, "")}` };
-  const label = input.business.industry === "law" ? "Free consultation" : input.business.industry === "restaurant" ? "Reserve a table" : "Book appointment";
-  return { label, url: hasContact ? "/contact" : "/" };
 }
 
 export function starterDesign(input: DesignInput): DesignSpec {

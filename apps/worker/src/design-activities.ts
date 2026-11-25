@@ -2,6 +2,7 @@
  * Design activities (Phase 2): generate / revise a design version, screenshot it,
  * and let the AI review its own screenshots.
  */
+import { deviceNote } from "@acfb/shared";
 import { chromium } from "playwright";
 import {
   aiConfigured,
@@ -114,7 +115,7 @@ export async function createDesignVersion(input: CreateDesignInput): Promise<Cre
         where: and(eq(designComments.designId, prev.id), isNull(designComments.resolvedAt), isNull(designComments.parentId)),
       });
       if (open.length === 0) throw new Error("There are no open comments to apply");
-      const res = await reviseDesignWithAI(prev.spec, open.map((c) => ({ pageSlug: c.pageSlug, sectionId: c.sectionId, note: c.body })), brief);
+      const res = await reviseDesignWithAI(prev.spec, open.map((c) => ({ pageSlug: c.pageSlug, sectionId: c.sectionId, note: `${c.body}\n(${deviceNote(c.anchor?.viewport)})` })), brief);
       spec = res.spec;
       issues = [...res.issues, ...res.summary.map((s) => ({ level: "warning" as const, path: "revision", message: s }))];
       usage = toUsage(res.usage, "revision");

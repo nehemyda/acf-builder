@@ -7,7 +7,7 @@ import {
   AlertTriangle, Check, CheckCircle2, ChevronLeft, Circle, Copy, Hammer, Link2, Loader2, Monitor, MessageSquarePlus, RefreshCw, Send,
   Smartphone, Sparkles, Tablet, Undo2, UserRound, Wand2,
 } from "lucide-react";
-import { isAdmin, isStaff, STATUS_LABELS, type ProjectStatus, type Role } from "@acfb/shared";
+import { DEVICE_LABELS, deviceForViewport, isAdmin, isStaff, STATUS_LABELS, type Device, type ProjectStatus, type Role } from "@acfb/shared";
 import type { AiUsage, DesignIssue } from "@acfb/db/schema";
 import { Badge, Button, StatusBadge, Textarea } from "@/components/ui";
 import { cn, timeAgo } from "@/lib/utils";
@@ -85,6 +85,23 @@ const DEVICES = [
   { key: "mobile", label: "Mobile", width: 375, Icon: Smartphone },
 ] as const;
 
+const DEVICE_ICON: Record<Device, typeof Monitor> = { desktop: Monitor, tablet: Tablet, mobile: Smartphone };
+
+/** The view (desktop / tablet / mobile) a comment was made on: pins are placed on that layout. */
+const commentDevice = (c: { anchor: PreviewComment["anchor"] }): Device => deviceForViewport(c.anchor?.viewport);
+
+function DeviceTag({ device, active }: { device: Device; active?: boolean }) {
+  const Icon = DEVICE_ICON[device];
+  return (
+    <span
+      title={`Made on the ${DEVICE_LABELS[device].toLowerCase()} view`}
+      className={cn("inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium", active ? "border-primary/30 bg-primary-soft text-primary" : "border-border bg-background text-muted")}
+    >
+      <Icon size={11} /> {DEVICE_LABELS[device]}
+    </span>
+  );
+}
+
 const SOURCE_LABEL: Record<string, string> = {
   ai_generate: "AI design",
   ai_revision: "AI revision",
@@ -109,7 +126,9 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
   );
   const [slug, setSlug] = useState(design?.pages[0]?.slug ?? "home");
   const [device, setDevice] = useState<(typeof DEVICES)[number]["key"]>("desktop");
-  const [commentMode, setCommentMode] = useState(false);
+  // Like markup.io: clients and guests land in comment mode — clicking the design drops a pin.
+  // "Browse" switches it off to click links inside the design. Staff start in browse mode.
+  const [commentMode, setCommentMode] = useState(!staff && project.isCurrent && project.status === "design_client_review");
   const [pending, setPending] = useState<{ sectionId: string | null; xPct: number; yPct: number; viewport: number } | null>(null);
   const [draft, setDraft] = useState("");
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -149,10 +168,11 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
   const post = useCallback((msg: unknown) => iframeRef.current?.contentWindow?.postMessage(msg, window.location.origin), []);
   const pins = useMemo(
     () =>
+      // Pins sit on the layout they were made on: show only this view's pins.
       pageComments
-        .filter((c) => c.anchor)
+        .filter((c) => c.anchor && commentDevice(c) === device)
         .map((c) => ({ id: c.id, n: comments.indexOf(c) + 1, sectionId: c.sectionId, xPct: c.anchor!.xPct, yPct: c.anchor!.yPct, resolved: c.resolved, active: c.id === activeId })),
-    [pageComments, comments, activeId],
+    [pageComments, comments, activeId, device],
   );
   const syncFrame = useCallback(() => {
     post({ type: "acfb:mode", comment: commentMode && canComment });
@@ -169,7 +189,9 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
         setSlug(m.slug);
         syncFrame();
       } else if (m.type === "acfb:place") {
-        setPending({ sectionId: m.sectionId ?? null, xPct: m.xPct!, yPct: m.yPct!, viewport: m.viewport! });
+        // A guest who hasn't said who they are yet is asked on their first pin.
+        const place = { sectionId: m.sectionId ?? null, xPct: m.xPct!, yPct: m.yPct!, viewport: m.viewport! };
+        gate(() => setPending(place));
         setTab("comments");
       } else if (m.type === "acfb:pin-click" && m.id) {
         setActiveId(m.id);
@@ -179,7 +201,27 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
     };
     window.addEventListener("message", onMsg);
     return () => window.removeEventListener("message", onMsg);
-  }, [syncFrame]);
+  }, [syncFrame, gate]);
+
+  // Like markup.io: "C" starts commenting, Esc stops (not while typing in a field).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      if (e.key === "Escape" && commentMode) {
+        setCommentMode(false);
+        setPending(null);
+      } else if ((e.key === "c" || e.key === "C") && !e.metaKey && !e.ctrlKey && !e.altKey && canComment && !commentMode) {
+        e.preventDefault();
+        gate(() => {
+          setCommentMode(true);
+          setPending(null);
+        });
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [canComment, commentMode, gate]);
 
   const run = (fn: () => Promise<{ ok: boolean; error?: string }>, after?: () => void) =>
     start(async () => {
@@ -198,9 +240,15 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
       {/* Top bar */}
       <header className="flex flex-wrap items-center gap-3 border-b border-border bg-surface px-4 py-2">
         {guest ? (
-          <span className="flex items-center gap-1.5 rounded-full bg-background px-2.5 py-1 text-xs text-muted" title="Your name is shown on your comments and approvals">
+          <button
+            type="button"
+            onClick={() => setIdentify(() => () => undefined)}
+            className="flex cursor-pointer items-center gap-1.5 rounded-full bg-background px-2.5 py-1 text-xs text-muted hover:text-foreground"
+            title={guestName ? "Not you? Change the name shown on your comments" : "Say who you are"}
+          >
             <UserRound size={14} /> {guestName ?? "Guest"}
-          </span>
+            {guestName && <span className="text-[10px] underline">change</span>}
+          </button>
         ) : (
           <Link href={backHref} className="flex items-center gap-1 text-sm text-muted hover:text-foreground">
             <ChevronLeft size={16} /> Back
@@ -231,33 +279,56 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
           </select>
         )}
         <div className="flex rounded-lg border border-border bg-surface p-0.5">
-          {DEVICES.map(({ key, label, Icon }) => (
-            <button
-              key={key}
-              onClick={() => setDevice(key)}
-              title={label}
-              aria-label={label}
-              className={cn("rounded-md p-1.5 cursor-pointer", device === key ? "bg-primary-soft text-primary" : "text-muted hover:text-foreground")}
-            >
-              <Icon size={16} />
-            </button>
-          ))}
+          {DEVICES.map(({ key, label, Icon }) => {
+            const n = pageComments.filter((c) => c.anchor && !c.resolved && commentDevice(c) === key).length;
+            return (
+              <button
+                key={key}
+                onClick={() => setDevice(key)}
+                title={n ? `${label} — ${n} open comment${n === 1 ? "" : "s"} on this page` : label}
+                aria-label={n ? `${label}, ${n} comments` : label}
+                className={cn("relative cursor-pointer rounded-md p-1.5", device === key ? "bg-primary-soft text-primary" : "text-muted hover:text-foreground")}
+              >
+                <Icon size={16} />
+                {n > 0 && (
+                  <span className="absolute -right-1 -top-1 grid h-3.5 min-w-3.5 place-items-center rounded-full bg-primary px-0.5 text-[9px] font-semibold leading-none text-white">{n}</span>
+                )}
+              </button>
+            );
+          })}
         </div>
         {canComment && (
-          <Button
-            size="sm"
-            variant={commentMode ? "primary" : "secondary"}
-            onClick={() =>
-              gate(() => {
-                setCommentMode((v) => !v);
+          // Comment = click the design to drop a pin; Browse = use the design normally (links, menus).
+          <div role="radiogroup" aria-label="Mode" className="flex rounded-lg border border-border bg-surface p-0.5 text-sm">
+            <button
+              role="radio"
+              aria-checked={commentMode}
+              title="Click anywhere on the design to leave a comment (C)"
+              onClick={() => gate(() => setCommentMode(true))}
+              className={cn("flex cursor-pointer items-center gap-1.5 rounded-md px-3 py-1.5 font-medium", commentMode ? "bg-primary text-white" : "text-muted hover:text-foreground")}
+            >
+              <MessageSquarePlus size={15} /> Comment
+            </button>
+            <button
+              role="radio"
+              aria-checked={!commentMode}
+              title="Click links and menus inside the design (Esc)"
+              onClick={() => {
+                setCommentMode(false);
                 setPending(null);
-              })
-            }
-          >
-            <MessageSquarePlus size={16} /> {commentMode ? "Click on the page…" : "Comment"}
-          </Button>
+              }}
+              className={cn("cursor-pointer rounded-md px-3 py-1.5 font-medium", !commentMode ? "bg-primary-soft text-primary" : "text-muted hover:text-foreground")}
+            >
+              Browse
+            </button>
+          </div>
         )}
       </header>
+      {guest && design && !canComment && (
+        <div className="border-b border-border bg-background px-4 py-2 text-center text-xs text-muted">
+          {CLOSED_NOTE[project.status] ?? "Comments are closed for this design."}
+        </div>
+      )}
 
       <div className="flex min-h-0 flex-1">
         {/* Frame */}
@@ -327,7 +398,10 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
               <div className="space-y-3">
                 {pending && design && (
                   <div className="rounded-lg border border-primary/40 bg-primary-soft p-3">
-                    <div className="mb-2 text-xs font-medium text-primary">New comment #{comments.length + 1}</div>
+                    <div className="mb-2 flex items-center justify-between text-xs font-medium text-primary">
+                      <span>New comment #{comments.length + 1}</span>
+                      <DeviceTag device={deviceForViewport(pending.viewport)} active />
+                    </div>
                     <Textarea autoFocus className="min-h-20 bg-surface" placeholder="What should change here?" value={draft} onChange={(e) => setDraft(e.target.value)} />
                     <div className="mt-2 flex gap-2">
                       <Button
@@ -351,18 +425,19 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
                     </div>
                   </div>
                 )}
-                {pageComments.length === 0 && !pending && (
-                  <p className="text-sm text-muted">
-                    {canComment ? 'No comments on this page. Click "Comment", then click anywhere on the design.' : "No comments on this page."}
-                  </p>
-                )}
+                {pageComments.length === 0 && !pending && (canComment ? <HowToComment guest={Boolean(guest)} /> : <p className="text-sm text-muted">No comments on this page.</p>)}
                 {pageComments.map((c) => (
                   <div
                     key={c.id}
                     id={`comment-${c.id}`}
                     onClick={() => {
                       setActiveId(c.id);
-                      if (c.sectionId) post({ type: "acfb:focus", sectionId: c.sectionId });
+                      const d = commentDevice(c);
+                      if (c.anchor && d !== device) {
+                        // Show the comment on the layout it was made on.
+                        setDevice(d);
+                        if (c.sectionId) setTimeout(() => post({ type: "acfb:focus", sectionId: c.sectionId }), 350);
+                      } else if (c.sectionId) post({ type: "acfb:focus", sectionId: c.sectionId });
                     }}
                     className={cn(
                       "cursor-pointer rounded-lg border p-3 text-sm",
@@ -374,6 +449,7 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
                       <span className="grid h-5 w-5 place-items-center rounded-full bg-primary text-[10px] font-semibold text-white">{comments.indexOf(c) + 1}</span>
                       <span className="font-medium text-foreground">{c.author}</span>
                       <span>{timeAgo(c.createdAt)}</span>
+                      {c.anchor && <span className="ml-auto"><DeviceTag device={commentDevice(c)} active={commentDevice(c) === device} /></span>}
                       {c.resolved && <Badge tone="success">Resolved</Badge>}
                     </div>
                     <p className="whitespace-pre-wrap">{c.body}</p>
@@ -476,6 +552,45 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
           }}
         />
       )}
+    </div>
+  );
+}
+
+/** Why a review link can't take comments right now (shown to guests). */
+const CLOSED_NOTE: Partial<Record<ProjectStatus, string>> = {
+  design_internal_review: "The design team is still checking this design. You'll be able to comment once it's shared with you.",
+  design_revision: "Your comments are being worked on. You'll be able to comment again on the next version.",
+  design_generating: "A new version is being prepared. You'll be able to comment on it shortly.",
+  design_approved: "This design has been approved, so comments are closed.",
+  provisioning: "This design has been approved and the website is being built, so comments are closed.",
+  building: "This design has been approved and the website is being built, so comments are closed.",
+  qa: "This design has been approved and the website is being checked, so comments are closed.",
+  ready_for_launch: "This design has been approved and the website is ready, so comments are closed.",
+  live: "This website is live, so comments on the design are closed.",
+};
+
+/** Empty comment list: how to comment, like markup.io. */
+function HowToComment({ guest }: { guest: boolean }) {
+  return (
+    <div className="rounded-lg border border-dashed border-border p-3 text-sm">
+      <div className="mb-2 font-medium">How to comment</div>
+      <ol className="space-y-1.5 text-muted">
+        <li className="flex gap-2">
+          <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-primary-soft text-[11px] font-semibold text-primary">1</span>
+          <span>
+            Make sure <strong className="font-medium text-foreground">Comment</strong> is selected at the top right (press C; Browse or Esc to click links in the design).
+          </span>
+        </li>
+        <li className="flex gap-2">
+          <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-primary-soft text-[11px] font-semibold text-primary">2</span>
+          <span>Click the exact spot on the design you want to talk about. A numbered pin appears.</span>
+        </li>
+        <li className="flex gap-2">
+          <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-primary-soft text-[11px] font-semibold text-primary">3</span>
+          <span>Type what should change and press Save.</span>
+        </li>
+      </ol>
+      {guest && <p className="mt-2 text-xs text-muted">Switch pages with the menu at the top. When everything looks right, approve each page, then the whole design.</p>}
     </div>
   );
 }
