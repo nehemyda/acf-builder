@@ -1,9 +1,11 @@
 "use server";
 
 import { cookies } from "next/headers";
-import { VIEW_COOKIE } from "@/lib/pipeline-view";
+import { VIEW_COOKIES } from "@/lib/pipeline-view";
 
-/** Remembers the pipeline view (board / list) for next time. */
-export async function setPipelineView(view: "board" | "list") {
-  (await cookies()).set(VIEW_COOKIE, view === "list" ? "list" : "board", { path: "/admin", maxAge: 31_536_000, sameSite: "lax" });
+/** Remembers a page's view choice (pipeline board/list, clients cards/list) for next time. */
+export async function setViewChoice(cookie: string, view: string) {
+  const c = VIEW_COOKIES[cookie];
+  if (!c || !c.views.includes(view)) return;
+  (await cookies()).set(cookie, view, { path: c.path, maxAge: 31_536_000, sameSite: "lax" });
 }

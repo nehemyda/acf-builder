@@ -1,8 +1,24 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
+import { Plus, X } from "lucide-react";
 import { Button, Card, Input, Label } from "@/components/ui";
 import { createClientAccount } from "../actions";
+
+/** "New client" button that opens the form (keeps the client list full width). */
+export function NewClientButton() {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="relative">
+      <Button onClick={() => setOpen((o) => !o)}>{open ? <X size={16} /> : <Plus size={16} />} {open ? "Close" : "New client"}</Button>
+      {open && (
+        <div className="absolute right-0 top-full z-30 mt-2 w-[min(360px,calc(100vw-2rem))] shadow-xl">
+          <NewClientForm />
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function NewClientForm() {
   const [state, action, pending] = useActionState(createClientAccount, null);

@@ -9,22 +9,23 @@ import { cn } from "@/lib/utils";
 
 type Choice = "default" | "on" | "off";
 
-function Segmented<T extends string>({ value, options, onChange, disabled }: { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void; disabled?: boolean }) {
+/** An on/off switch (role="switch"). */
+function Switch({ checked, onChange, disabled, label }: { checked: boolean; onChange: (v: boolean) => void; disabled?: boolean; label: string }) {
   return (
-    <div role="radiogroup" className="flex rounded-lg border border-border bg-background p-0.5 text-xs">
-      {options.map((o) => (
-        <button
-          key={o.value}
-          role="radio"
-          aria-checked={value === o.value}
-          disabled={disabled}
-          onClick={() => onChange(o.value)}
-          className={cn("flex-1 cursor-pointer rounded-md px-2 py-1.5 font-medium disabled:cursor-not-allowed", value === o.value ? "bg-surface text-foreground shadow-sm" : "text-muted hover:text-foreground")}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={cn(
+        "relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-60",
+        checked ? "bg-primary" : "bg-border",
+      )}
+    >
+      <span className={cn("inline-block h-5 w-5 rounded-full bg-white shadow transition-transform", checked ? "translate-x-[22px]" : "translate-x-0.5")} />
+    </button>
   );
 }
 
@@ -33,36 +34,45 @@ export function ProjectApprovalToggle({ projectId, value, agencyDefault, canEdit
   const router = useRouter();
   const [busy, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
-  const choice: Choice = value === null ? "default" : value ? "on" : "off";
   const effective = value ?? agencyDefault;
+  const save = (v: Choice) =>
+    start(async () => {
+      setError(null);
+      const r = await setProjectClientApproval({ projectId, value: v });
+      if (!r.ok) return setError(r.error);
+      router.refresh();
+    });
 
   return (
     <Card className="p-5">
-      <h3 className="mb-1 flex items-center gap-2 font-semibold">
-        <ShieldCheck size={16} className="text-muted" /> Client approval
-      </h3>
-      <p className="mb-3 text-xs text-muted">
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="flex items-center gap-2 font-semibold">
+          <ShieldCheck size={16} className="text-muted" /> Client approval
+        </h3>
+        <div className="flex items-center gap-2">
+          <span className={cn("text-xs font-medium", effective ? "text-primary" : "text-muted")}>{effective ? "On" : "Off"}</span>
+          <Switch checked={effective} disabled={!canEdit || busy} label="Client approval" onChange={(v) => save(v ? "on" : "off")} />
+        </div>
+      </div>
+      <p className="mt-1 text-xs text-muted">
         {effective
           ? "The client approves the design (portal or review link) before WordPress is built."
           : "An Admin approves the design in internal review, then WordPress is built. The client isn't asked."}
       </p>
-      <Segmented<Choice>
-        value={choice}
-        disabled={!canEdit || busy}
-        onChange={(v) =>
-          start(async () => {
-            setError(null);
-            const r = await setProjectClientApproval({ projectId, value: v });
-            if (!r.ok) return setError(r.error);
-            router.refresh();
-          })
-        }
-        options={[
-          { value: "default", label: `Agency default (${agencyDefault ? "on" : "off"})` },
-          { value: "on", label: "On" },
-          { value: "off", label: "Off" },
-        ]}
-      />
+      <p className="mt-2 text-xs text-muted">
+        {value === null ? (
+          <>Following the agency default ({agencyDefault ? "on" : "off"}).</>
+        ) : (
+          <>
+            Set for this project.{" "}
+            {canEdit && (
+              <button type="button" disabled={busy} onClick={() => save("default")} className="cursor-pointer font-medium text-primary hover:underline disabled:opacity-50">
+                Use agency default ({agencyDefault ? "on" : "off"})
+              </button>
+            )}
+          </>
+        )}
+      </p>
       {!canEdit && <p className="mt-2 text-xs text-muted">Only Admins can change this.</p>}
       {error && <p className="mt-2 text-xs text-danger">{error}</p>}
     </Card>
@@ -76,22 +86,22 @@ export function AgencyApprovalToggle({ value, canEdit }: { value: boolean; canEd
   const [error, setError] = useState<string | null>(null);
   return (
     <div>
-      <Segmented<"on" | "off">
-        value={value ? "on" : "off"}
-        disabled={!canEdit || busy}
-        onChange={(v) =>
-          start(async () => {
-            setError(null);
-            const r = await setAgencyClientApproval(v === "on");
-            if (!r.ok) return setError(r.error);
-            router.refresh();
-          })
-        }
-        options={[
-          { value: "on", label: "On — client approves first" },
-          { value: "off", label: "Off — Admin approves and builds" },
-        ]}
-      />
+      <label className="flex items-center gap-3 text-sm">
+        <Switch
+          checked={value}
+          disabled={!canEdit || busy}
+          label="Client approval by default"
+          onChange={(v) =>
+            start(async () => {
+              setError(null);
+              const r = await setAgencyClientApproval(v);
+              if (!r.ok) return setError(r.error);
+              router.refresh();
+            })
+          }
+        />
+        <span>{value ? "On — the client approves the design first" : "Off — an Admin approves and the site is built"}</span>
+      </label>
       {error && <p className="mt-2 text-xs text-danger">{error}</p>}
     </div>
   );
