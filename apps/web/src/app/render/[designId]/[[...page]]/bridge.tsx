@@ -25,7 +25,8 @@ export interface DrawingMsg {
 type InMsg =
   | { type: "acfb:mode"; comment: boolean }
   | { type: "acfb:pins"; pins: Pin[] }
-  | { type: "acfb:focus"; sectionId: string }
+  /** Scroll to a section — to the pin's exact spot when xPct/yPct are given. */
+  | { type: "acfb:focus"; sectionId: string; xPct?: number; yPct?: number }
   | { type: "acfb:drawings"; drawings: DrawingMsg[] }
   /** Drawing on the new comment's section: on/off, tool and colour. */
   | { type: "acfb:draw"; on: boolean; sectionId: string | null; tool: "pen" | "highlighter"; color: string }
@@ -353,7 +354,14 @@ export function PreviewBridge({ pageSlug }: { pageSlug: string }) {
         draw = { on: m.on, sectionId: m.sectionId, tool: m.tool, color: m.color };
         applyDrawMode();
       }
-      else if (m?.type === "acfb:focus") document.querySelector(`[data-section-id="${CSS.escape(m.sectionId)}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+      else if (m?.type === "acfb:focus") {
+        const host = document.querySelector<HTMLElement>(`[data-section-id="${CSS.escape(m.sectionId)}"]`);
+        if (host && typeof m.yPct === "number") {
+          const r = host.getBoundingClientRect();
+          const y = window.scrollY + r.top + (m.yPct / 100) * r.height;
+          window.scrollTo({ top: Math.max(0, y - window.innerHeight / 2), behavior: "smooth" });
+        } else host?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
     };
 
     const onClick = (e: MouseEvent) => {

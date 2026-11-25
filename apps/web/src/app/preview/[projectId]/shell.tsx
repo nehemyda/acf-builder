@@ -604,6 +604,13 @@ export function PreviewShell({ project, viewer, design, versions, comments, appl
   const scale = Math.min(1, (boxW - 32) / dev.width);
   const approved = new Set(approvedPages);
   const pageComments = comments.filter((c) => c.pageSlug === slug);
+  // One numbered list for the whole design (all pages, all devices), so no comment is missed.
+  const [listScope, setListScope] = useState<"all" | "page">("all");
+  const listComments = listScope === "all" ? comments : pageComments;
+  const pageTitle = (s2: string) => design?.pages.find((p) => p.slug === s2)?.title ?? s2;
+  const openOn = (s2: string) => comments.filter((c) => c.pageSlug === s2 && !c.resolved).length;
+  // Where to scroll once another page has loaded (set when a comment on another page is clicked).
+  const focusAfterLoad = useRef<{ slug: string; sectionId: string | null; xPct?: number; yPct?: number } | null>(null);
   const openCount = comments.filter((c) => !c.resolved).length;
   const canComment =
     project.isCurrent &&
@@ -668,6 +675,11 @@ export function PreviewShell({ project, viewer, design, versions, comments, appl
       if (m.type === "acfb:page" && m.slug) {
         setSlug(m.slug);
         syncFrame();
+        const f = focusAfterLoad.current;
+        if (f && f.slug === m.slug) {
+          focusAfterLoad.current = null;
+          if (f.sectionId) setTimeout(() => post({ type: "acfb:focus", sectionId: f.sectionId, xPct: f.xPct, yPct: f.yPct }), 400);
+        }
       } else if (m.type === "acfb:place") {
         // A guest who hasn't said who they are yet is asked on their first pin.
         const place = { sectionId: m.sectionId ?? null, xPct: m.xPct!, yPct: m.yPct!, viewport: m.viewport! };
@@ -778,6 +790,7 @@ export function PreviewShell({ project, viewer, design, versions, comments, appl
               <option key={pg.slug} value={pg.slug}>
                 {approved.has(pg.slug) ? "✓ " : ""}
                 {pg.title}
+                {openOn(pg.slug) ? ` (${openOn(pg.slug)} comment${openOn(pg.slug) === 1 ? "" : "s"})` : ""}
               </option>
             ))}
           </select>
@@ -944,7 +957,7 @@ export function PreviewShell({ project, viewer, design, versions, comments, appl
                 onClick={() => setTab(t)}
                 className={cn("flex-1 py-2 capitalize cursor-pointer", tab === t ? "border-b-2 border-primary font-medium text-primary" : "text-muted")}
               >
-                {t === "comments" ? `Comments (${pageComments.length})` : t === "notes" ? "AI notes" : "Versions"}
+                {t === "comments" ? `Comments (${comments.length})` : t === "notes" ? "AI notes" : "Versions"}
               </button>
             ))}
           </div>
@@ -991,19 +1004,43 @@ export function PreviewShell({ project, viewer, design, versions, comments, appl
                     </ul>
                   </details>
                 )}
-                {pageComments.length === 0 && !pending && (canComment ? <HowToComment guest={Boolean(guest)} /> : <p className="text-sm text-muted">No comments on this page.</p>)}
-                {pageComments.map((c) => (
+                {comments.length > 0 && (
+                  <div role="radiogroup" aria-label="Which comments" className="flex rounded-lg border border-border bg-background p-0.5 text-xs">
+                    {(
+                      [
+                        ["all", `All pages (${comments.length})`],
+                        ["page", `This page (${pageComments.length})`],
+                      ] as const
+                    ).map(([k, label]) => (
+                      <button
+                        key={k}
+                        role="radio"
+                        aria-checked={listScope === k}
+                        onClick={() => setListScope(k)}
+                        className={cn("flex-1 cursor-pointer rounded-md px-2 py-1 font-medium", listScope === k ? "bg-surface text-foreground shadow-sm" : "text-muted hover:text-foreground")}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {listComments.length === 0 && !pending && (canComment ? <HowToComment guest={Boolean(guest)} /> : <p className="text-sm text-muted">No comments on this page.</p>)}
+                {listComments.map((c) => (
                   <div
                     key={c.id}
                     id={`comment-${c.id}`}
                     onClick={() => {
+                      // Go to the comment: its page, the device it was made on, then scroll to the pin.
                       setActiveId(c.id);
                       const d = commentDevice(c);
-                      if (c.anchor && d !== device) {
-                        // Show the comment on the layout it was made on.
-                        setDevice(d);
-                        if (c.sectionId) setTimeout(() => post({ type: "acfb:focus", sectionId: c.sectionId }), 350);
-                      } else if (c.sectionId) post({ type: "acfb:focus", sectionId: c.sectionId });
+                      const target = { slug: c.pageSlug, sectionId: c.sectionId, xPct: c.anchor?.xPct, yPct: c.anchor?.yPct };
+                      if (c.anchor && d !== device) setDevice(d);
+                      if (c.pageSlug !== slug) {
+                        focusAfterLoad.current = target;
+                        setSlug(c.pageSlug);
+                      } else if (c.sectionId) {
+                        setTimeout(() => post({ type: "acfb:focus", sectionId: c.sectionId!, xPct: target.xPct, yPct: target.yPct }), c.anchor && d !== device ? 350 : 0);
+                      }
                     }}
                     className={cn(
                       "cursor-pointer rounded-lg border p-3 text-sm",
@@ -1015,7 +1052,20 @@ export function PreviewShell({ project, viewer, design, versions, comments, appl
                       <span className="grid h-5 w-5 place-items-center rounded-full bg-primary text-[10px] font-semibold text-white">{comments.indexOf(c) + 1}</span>
                       <span className="font-medium text-foreground">{c.author}</span>
                       <span>{timeAgo(c.createdAt)}</span>
-                      {c.anchor && <span className="ml-auto"><DeviceTag device={commentDevice(c)} active={commentDevice(c) === device} /></span>}
+                      <span className="ml-auto flex flex-wrap items-center justify-end gap-1">
+                        {listScope === "all" && (
+                          <span
+                            title={`On the ${pageTitle(c.pageSlug)} page`}
+                            className={cn(
+                              "inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-medium",
+                              c.pageSlug === slug ? "border-primary/30 bg-primary-soft text-primary" : "border-border bg-background text-muted",
+                            )}
+                          >
+                            <FileText size={10} /> {pageTitle(c.pageSlug)}
+                          </span>
+                        )}
+                        {c.anchor && <DeviceTag device={commentDevice(c)} active={commentDevice(c) === device} />}
+                      </span>
                       {c.resolved && <Badge tone="success">Resolved</Badge>}
                     </div>
                     {editingId === c.id ? (
@@ -1142,7 +1192,7 @@ export function PreviewShell({ project, viewer, design, versions, comments, appl
                     )}
                   </div>
                 ))}
-                {comments.length > pageComments.length && (
+                {listScope === "page" && comments.length > pageComments.length && (
                   <p className="text-xs text-muted">{comments.length - pageComments.length} more comment(s) on other pages.</p>
                 )}
                 {undo && (
