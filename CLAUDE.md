@@ -31,6 +31,7 @@ Platform that turns a client's Content Creation (CC) form into an AI-designed, A
 - The AI agent only edits the Design Spec through typed operations (`packages/ai/src/agent.ts`) — never raw files, SQL or WP-CLI. Snapshot first; changes stay only after an Admin approves; discard/failure restores.
 - QA (`apps/worker/src/qa/activities.ts`) is the safety net: when it finds a problem in generated sites, fix the generator (section components, validator, plugin setup), not just the one site.
 - Site operations go through `apps/worker/src/sites/activities.ts`; each step must be idempotent and record itself in `site_environments.steps`. Snapshot before anything destructive.
+- Edits made in WP admin are kept: anything that re-imports content (agent edit, rebuild, publish) first runs `syncWpEdits` (`apps/worker/src/sites/sync.ts` → `mergeWpEdits` in `packages/acf-compiler/src/reverse.ts`, a three-way merge against `site_environments.wp_baseline` / the last import). New import paths must do the same; an import resets `wp_baseline`, a restore puts back the snapshot's. Dry run: `apps/worker/scripts/wp-sync-check.mts <projectId>`.
 - Tenant isolation through `organization_id` + Postgres RLS on every tenant table.
 
 ## Design Engine v2 (docs/08)

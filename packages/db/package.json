@@ -6,7 +6,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./schema": "./src/schema.ts",
-    "./usage": "./src/usage.ts"
+    "./usage": "./src/usage.ts",
+    "./settings": "./src/settings.ts"
   },
   "scripts": {
     "generate": "drizzle-kit generate",

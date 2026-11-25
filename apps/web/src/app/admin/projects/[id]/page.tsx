@@ -8,6 +8,9 @@ import { AnswersView } from "@/components/cc-form/answers-view";
 import { DesignCard } from "@/components/design-card";
 import { SiteCard } from "@/components/site-card";
 import { ProjectHistory } from "@/components/history";
+import { UsageCard } from "@/components/usage-card";
+import { ProjectApprovalToggle } from "@/components/approval-toggle";
+import { agencySettings } from "@acfb/db/settings";
 import { Card, PageHeader, ProgressBar, StatusBadge } from "@/components/ui";
 import { getDraft, getLatestSubmission } from "@/lib/forms";
 import { getAccessibleProject, requireStaff } from "@/lib/session";
@@ -58,10 +61,14 @@ export default async function AdminProject({ params }: PageProps<"/admin/project
           )}
         </div>
 
-        <div className="space-y-4 lg:sticky lg:top-20 lg:self-start">
+        {/* Sticky side panel scrolls on its own, so lower cards (usage, history) stay reachable beside a long form. */}
+        <div className="space-y-4 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:self-start lg:overflow-y-auto lg:pb-2">
+
           <ProjectActions projectId={p.id} status={p.status} role={u.role} />
+          <ProjectApprovalToggle projectId={p.id} value={p.requireClientApproval} agencyDefault={(await agencySettings(p.organizationId)).requireClientApproval} canEdit={isAdmin(u.role)} />
           <SiteCard project={p} role={u.role} />
           <DesignCard project={p} audience="staff" />
+          <UsageCard projectId={p.id} />
 
           {completeness && (
             <Card className="p-5">

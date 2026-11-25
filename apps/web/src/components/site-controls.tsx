@@ -4,7 +4,7 @@ import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Camera, CheckCircle2, Copy, ExternalLink, Eye, Globe, History, Loader2, RefreshCw, Rocket, RotateCcw, Send, XCircle } from "lucide-react";
 import type { ProjectStatus } from "@acfb/shared";
-import { publishToLive, restoreSiteSnapshot, revealWpPassword, takeManualSnapshot } from "@/app/admin/site-actions";
+import { publishToLive, pullWordPressEdits, restoreSiteSnapshot, revealWpPassword, takeManualSnapshot } from "@/app/admin/site-actions";
 import { staffTransition } from "@/app/admin/actions";
 import { Badge, Button, Card } from "@/components/ui";
 import { cn, timeAgo } from "@/lib/utils";
@@ -119,6 +119,20 @@ export function SiteControls({ projectId, status, admin, failure, placeholders, 
         <a href={`/admin/projects/${projectId}/agent`} className="flex items-center justify-center gap-2 rounded-lg bg-primary-soft px-3 py-2 text-sm font-medium text-primary hover:bg-primary/15">
           ✨ Edit site with AI agent
         </a>
+      )}
+      {admin && ["qa_failed", "ready_for_launch", "live"].includes(status) && (
+        <div className="rounded-lg border border-border p-3 text-xs text-muted">
+          <p>
+            Edits made in WP admin are kept: they&apos;re merged into the design before every AI edit, rebuild and publish.
+          </p>
+          <button
+            className="mt-1.5 cursor-pointer font-medium text-primary hover:underline disabled:opacity-50"
+            disabled={busy || working}
+            onClick={() => run(() => pullWordPressEdits(projectId))}
+          >
+            Pull edits from WordPress now
+          </button>
+        </div>
       )}
       {["qa", "qa_failed", "ready_for_launch", "launching", "live"].includes(status) && (
         <a href={`/admin/projects/${projectId}/qa`} className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline">

@@ -329,7 +329,8 @@ export async function importContent({ envId, designId }: { envId: string; design
     await wp(env.containerName, ["rewrite", "flush", "--hard"]);
     await wp(env.containerName, ["cache", "flush"]).catch(() => undefined);
 
-    await db.update(siteEnvironments).set({ designId, lastBuiltAt: new Date() }).where(eq(siteEnvironments.id, envId));
+    // WordPress now holds exactly this design: future WP-edit syncs diff against its payload.
+    await db.update(siteEnvironments).set({ designId, lastBuiltAt: new Date(), wpBaseline: null }).where(eq(siteEnvironments.id, envId));
     await setStep(envId, null, "content");
     return { pages: payload.pages.length, media: Object.keys(media).length };
   } finally {
@@ -440,6 +441,7 @@ export async function takeSnapshot(input: { envId: string; reason: (typeof snaps
         resticSnapshotId: summary.snapshot_id,
         themeCommit: env.themeCommit,
         designId: env.designId,
+        wpBaseline: env.wpBaseline,
         sizeBytes: Math.min(2_000_000_000, Number(summary.total_bytes_processed ?? 0)),
         note: input.note ?? null,
         createdBy: input.actorId ?? null,
@@ -474,7 +476,8 @@ export async function restoreSnapshot({ snapshotId }: { snapshotId: string }): P
     await chownWpContent(env.containerName);
     await wp(env.containerName, ["cache", "flush"]).catch(() => undefined);
 
-    await db.update(siteEnvironments).set({ themeCommit: snap.themeCommit, designId: snap.designId }).where(eq(siteEnvironments.id, env.id));
+    // WordPress is back to the snapshot: so is the WP-edit baseline (null for older snapshots).
+    await db.update(siteEnvironments).set({ themeCommit: snap.themeCommit, designId: snap.designId, wpBaseline: snap.wpBaseline ?? null }).where(eq(siteEnvironments.id, env.id));
     await setStep(env.id, null);
     return { designId: snap.designId };
   } finally {
@@ -573,7 +576,7 @@ export async function promoteToLive({ projectId }: { projectId: string }): Promi
 
     await db
       .update(siteEnvironments)
-      .set({ designId: staging.designId, themeCommit: staging.themeCommit, media: staging.media, lastBuiltAt: new Date(), steps: [...new Set([...live.steps, "plugins", "theme", "content", "promoted"])] })
+      .set({ designId: staging.designId, wpBaseline: staging.wpBaseline, themeCommit: staging.themeCommit, media: staging.media, lastBuiltAt: new Date(), steps: [...new Set([...live.steps, "plugins", "theme", "content", "promoted"])] })
       .where(eq(siteEnvironments.id, live.id));
     await setStep(live.id, null);
     return { designId: staging.designId };

@@ -1,8 +1,11 @@
 import { notFound, redirect } from "next/navigation";
-import { and, approvals, db, designComments, designs, desc, eq, user } from "@acfb/db";
+import { and, approvals, db, designs, desc, eq } from "@acfb/db";
 import { isStaff, type ProjectStatus } from "@acfb/shared";
+import { clientApprovalRequired } from "@acfb/db/settings";
+import { loadPreviewComments } from "@/lib/preview-data";
+import { activeReviewLink } from "@/lib/review-links";
 import { getAccessibleProject, requireUser } from "@/lib/session";
-import { PreviewShell, type PreviewComment } from "./shell";
+import { PreviewShell } from "./shell";
 
 export const metadata = { title: "Design preview" };
 
@@ -28,25 +31,7 @@ export default async function PreviewPage({ params, searchParams }: PageProps<"/
   const designId = requested ?? p.currentDesignId;
   const d = designId ? await db.query.designs.findFirst({ where: and(eq(designs.id, designId), eq(designs.projectId, p.id)) }) : undefined;
 
-  const comments: PreviewComment[] = d
-    ? (
-        await db
-          .select({ c: designComments, author: user.name })
-          .from(designComments)
-          .innerJoin(user, eq(user.id, designComments.authorId))
-          .where(eq(designComments.designId, d.id))
-          .orderBy(designComments.createdAt)
-      ).map(({ c, author }) => ({
-        id: c.id,
-        pageSlug: c.pageSlug,
-        sectionId: c.sectionId,
-        anchor: c.anchor,
-        body: c.body,
-        author,
-        createdAt: c.createdAt.toISOString(),
-        resolved: Boolean(c.resolvedAt),
-      }))
-    : [];
+  const comments = d ? await loadPreviewComments(d.id) : [];
 
   const pageApprovals = d
     ? (await db.query.approvals.findMany({ where: and(eq(approvals.targetId, d.id), eq(approvals.kind, "design_page")) })).map((a) => a.pageSlug!).filter(Boolean)
@@ -82,6 +67,7 @@ export default async function PreviewPage({ params, searchParams }: PageProps<"/
       versions={versions.map((v) => ({ ...v, createdAt: v.createdAt.toISOString() }))}
       comments={comments}
       approvedPages={pageApprovals}
+      {...(staff ? { approvalRequired: (await clientApprovalRequired(p.id)).required, reviewLink: await activeReviewLink(p.id) } : {})}
     />
   );
 }

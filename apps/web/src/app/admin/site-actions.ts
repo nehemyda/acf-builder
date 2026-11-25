@@ -81,3 +81,21 @@ export async function publishToLive(projectId: string): Promise<Result> {
     return { ok: false, error: (e as Error).message };
   }
 }
+
+/**
+ * Merges edits made in WP admin (staging and live) into the design now, so the preview and the
+ * dashboard show them. This also runs automatically before every AI edit, rebuild and publish.
+ */
+export async function pullWordPressEdits(projectId: string): Promise<Result> {
+  try {
+    const { u, p, env, site } = await siteFor(projectId);
+    const live = await db.query.siteEnvironments.findFirst({ where: and(eq(siteEnvironments.siteId, site.id), eq(siteEnvironments.name, "live")) });
+    if (env.currentStep || live?.currentStep) return { ok: false, error: "The site is busy. Try again in a moment." };
+    if (["building", "qa", "launching", "provisioning"].includes(p.status)) return { ok: false, error: "Wait until the current build step finishes." };
+    await startWorkflow("wpSyncWorkflow", `wpsync-${p.id}-${randomUUID()}`, { projectId: p.id, actorId: u.id });
+    revalidatePath(`/admin/projects/${p.id}`);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+}

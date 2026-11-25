@@ -67,6 +67,8 @@ export const TRANSITIONS: readonly TransitionRule[] = [
   { from: "design_failed", to: "design_generating", roles: ADMIN, label: "Retry design" },
   { from: "design_internal_review", to: "design_generating", roles: STAFF, label: "Regenerate design" },
   { from: "design_internal_review", to: "design_client_review", roles: STAFF, label: "Send preview to client" },
+  // Only when client approval is OFF for the project (re-checked when the status is written).
+  { from: "design_internal_review", to: "design_approved", roles: ADMIN, label: "Approve & build" },
   { from: "design_client_review", to: "design_revision", roles: CLIENT_OR_ADMIN, label: "Request design changes" },
   { from: "design_revision", to: "design_generating", roles: STAFF, label: "Apply revision with AI" },
   { from: "design_revision", to: "design_internal_review", roles: STAFF, label: "Revision applied" },

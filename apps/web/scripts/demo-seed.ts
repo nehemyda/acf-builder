@@ -3,7 +3,7 @@
  * FICTIONAL restaurant — end to end through the real pipeline and stops at
  * "Ready for launch". Safe to re-run: skips if the project exists.
  *
- * Run (with pnpm infra:up, pnpm temporal and pnpm dev running): pnpm demo:seed [goldenfork|harborpine|emberoak]
+ * Run (with pnpm infra:up, pnpm temporal and pnpm dev running): pnpm demo:seed [goldenfork|harborpine|emberoak] [--auto-approve] [--name "<project name>"]
  * Takes ~8–12 minutes (AI design, WordPress build, QA).
  */
 import { Client, Connection } from "@temporalio/client";
@@ -199,8 +199,24 @@ const CLIENTS = {
   harborpine: { client: HARBOR_PINE_CLIENT, answers: HARBOR_PINE },
   emberoak: { client: EMBER_OAK_CLIENT, answers: EMBER_OAK },
 } as const;
-const which = (process.argv[2] ?? "goldenfork") as keyof typeof CLIENTS;
+/*
+ * Flags:
+ *   --auto-approve   approve the design on behalf of the Admin AND the client and build WordPress
+ *                    (old behaviour; for unattended demos). Without it the run stops at internal
+ *                    review, like a real project: review it in the admin, send it to the client or
+ *                    share a review link.
+ *   --name "<name>"  create a separate project under this name (e.g. a test copy).
+ */
+const args = process.argv.slice(2);
+const flag = (f: string) => args.includes(f);
+const opt = (f: string) => {
+  const i = args.indexOf(f);
+  return i >= 0 ? args[i + 1] : undefined;
+};
+const AUTO_APPROVE = flag("--auto-approve");
+const which = (args.find((a) => !a.startsWith("--") && args[args.indexOf(a) - 1] !== "--name") ?? "goldenfork") as keyof typeof CLIENTS;
 if (!(which in CLIENTS)) throw new Error(`Unknown demo client "${which}" (${Object.keys(CLIENTS).join(", ")})`);
+const PROJECT_NAME = opt("--name") ?? CLIENTS[which].client.business;
 const CLIENT = CLIENTS[which].client;
 const ANSWERS: Answers = CLIENTS[which].answers;
 
@@ -227,21 +243,21 @@ async function main() {
   void memberships;
 
   // Project + submitted form (version 1) — or resume an existing one.
-  let p = await db.query.projects.findFirst({ where: and(eq(projects.organizationId, org.id), eq(projects.name, CLIENT.business)) });
+  let p = await db.query.projects.findFirst({ where: and(eq(projects.organizationId, org.id), eq(projects.name, PROJECT_NAME)) });
   const connection = await Connection.connect({ address: process.env.TEMPORAL_ADDRESS ?? "localhost:7233" });
   const temporal = new Client({ connection });
   if (!p) {
     const template = buildFormTemplate(CLIENT.industry);
     const { score, missingRequired } = computeCompleteness(template, ANSWERS);
     if (missingRequired.length) throw new Error(`Demo answers miss required fields: ${missingRequired.map((m) => m.fieldId).join(", ")}`);
-    [p] = await db.insert(projects).values({ organizationId: org.id, clientId: client!.id, name: CLIENT.business, industry: CLIENT.industry, status: "draft" }).returning();
+    [p] = await db.insert(projects).values({ organizationId: org.id, clientId: client!.id, name: PROJECT_NAME, industry: CLIENT.industry, status: "draft" }).returning();
     await db.insert(formSubmissions).values({ projectId: p!.id, version: 0, templateVersion: template.version, data: ANSWERS, completeness: score, isDraft: true });
     await db.insert(formSubmissions).values({ projectId: p!.id, version: 1, templateVersion: template.version, data: ANSWERS, completeness: score, isDraft: false, submittedBy: clientUser!.id, submittedAt: new Date() });
-    await writeAudit(db, { organizationId: org.id, actorType: "system", actorId: null, action: "project.created", entityType: "project", entityId: p!.id, after: { name: CLIENT.business }, meta: { source: "demo-seed" } });
+    await writeAudit(db, { organizationId: org.id, actorType: "system", actorId: null, action: "project.created", entityType: "project", entityId: p!.id, after: { name: PROJECT_NAME }, meta: { source: "demo-seed" } });
     await temporal.workflow.start("projectWorkflow", { taskQueue: TASK_QUEUE, workflowId: projectWorkflowId(p!.id), args: [{ projectId: p!.id }] });
     log(`Created project ${p!.id} (form ${score}% complete)`);
   } else {
-    log(`Resuming "${CLIENT.business}" (status: ${p.status})`);
+    log(`Resuming "${PROJECT_NAME}" (status: ${p.status})`);
   }
   const projectId = p!.id;
   const handle = temporal.workflow.getHandle(projectWorkflowId(projectId));
@@ -257,6 +273,11 @@ async function main() {
     if (s !== last) log(`  status: ${s}`);
     last = s;
     if (s === "ready_for_launch" || s === "launching" || s === "live") break;
+    if (!AUTO_APPROVE && ["design_internal_review", "design_client_review", "design_revision"].includes(s)) {
+      log(`Design ready for review — stopping here (pass --auto-approve to approve and build automatically).`);
+      log(`  Review it: http://localhost:3000/preview/${projectId}`);
+      break;
+    }
     if (["design_failed", "build_failed", "qa_failed", "rejected", "cancelled", "on_hold"].includes(s)) {
       throw new Error(`Stopped at "${s}" — open the project in the admin, fix or retry, then re-run pnpm demo:seed`);
     }
@@ -278,7 +299,7 @@ async function main() {
       log("Design approved by client → WordPress build + QA (3–6 min)…");
     } else await sleep(5000); // approved, design_generating, design_revision, provisioning, building, qa…
   }
-  log(`✔ ${CLIENT.business} is "${await status()}". Open http://localhost:3000/admin/projects/${projectId}`);
+  log(`✔ ${PROJECT_NAME} is "${await status()}". Open http://localhost:3000/admin/projects/${projectId}`);
   log(`  Client login: ${CLIENT.email} (password in apps/web/scripts/demo-seed.ts)`);
   await connection.close();
 }

@@ -331,6 +331,15 @@ export async function projectWorkflow({ projectId }: { projectId: string }): Pro
       continue;
     }
     if (job.kind === "build") {
+      // Merge edits made in WP admin into the design before the build re-imports content.
+      if (wf.patched("build-wp-sync")) {
+        try {
+          await site.syncWpEdits({ projectId, reason: "before rebuild" });
+        } catch (e) {
+          if (status === "building") await transition({ to: "build_failed", ...SYS, reason: errText(e), meta: { error: errText(e), step: "wp-sync" } });
+          continue;
+        }
+      }
       const designId = await site.latestDesignForBuild({ projectId });
       const { envId } = await site.ensureSite({ projectId });
       const res = await childOrFail(() => wf.executeChild(buildSiteWorkflow, { args: [{ projectId, envId, designId }], workflowId: `build-${projectId}-${wf.uuid4()}` }));
@@ -360,6 +369,12 @@ export async function projectWorkflow({ projectId }: { projectId: string }): Pro
   return status;
 }
 
+/** Admin "Pull edits from WordPress": merge WP-admin edits into the design now (read-only for WP). */
+export async function wpSyncWorkflow({ projectId, actorId }: { projectId: string; actorId: string | null }): Promise<{ changes: number; designId: string | null }> {
+  const r = await site.syncWpEdits({ projectId, actorId, reason: "pulled by admin" });
+  return { changes: r.changes.length, designId: r.designId };
+}
+
 /* ---------------- AI edit agent (Phase 4) ---------------- */
 
 const agent = wf.proxyActivities<typeof activities>({
@@ -384,6 +399,8 @@ export async function agentWorkflow({ sessionId }: { sessionId: string }): Promi
     decision ??= d;
   });
   try {
+    // Merge edits made in WP admin first, so the agent's import keeps them.
+    if (wf.patched("agent-wp-sync")) await agent.agentSyncStep({ sessionId });
     const { refused } = await agent.agentPlanStep({ sessionId });
     if (refused) return "refused";
     await agent.agentBeforeStep({ sessionId });
@@ -426,6 +443,17 @@ export async function publishSiteWorkflow({ projectId, actorId }: { projectId: s
   if (!liveId) return { ok: false, error: "The site has not been launched yet" };
   const { snapshotId } = await site.takeSnapshot({ envId: liveId, reason: "pre_publish", actorId, note: "Live before publish", keepBusy: true });
   try {
+    // Edits made in WP admin on live (or staging) would be overwritten by the copy: merge them into
+    // the design and put that on staging first, so what gets published keeps them.
+    if (wf.patched("publish-wp-sync")) {
+      const synced = await site.syncWpEdits({ projectId, actorId, reason: "before publish" });
+      if (synced.designId) {
+        const { stagingId } = await site.siteEnvIds({ projectId });
+        await site.takeSnapshot({ envId: stagingId, reason: "pre_build", actorId, note: "Staging before merging WordPress edits" });
+        await site.importContent({ envId: stagingId, designId: synced.designId });
+        await site.smokeCheck({ envId: stagingId });
+      }
+    }
     await site.promoteToLive({ projectId });
     await site.smokeCheck({ envId: liveId });
     await site.takeSnapshot({ envId: liveId, reason: "published", actorId, note: "Published from staging" });

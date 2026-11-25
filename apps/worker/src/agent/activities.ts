@@ -23,6 +23,7 @@ import {
   type AiUsage,
 } from "@acfb/db";
 import { importContent, restoreSnapshot, smokeCheck, takeSnapshot } from "../sites/activities";
+import { syncWpEdits } from "../sites/sync";
 import { putObject } from "../storage";
 
 async function load(sessionId: string) {
@@ -57,9 +58,23 @@ const sumUsage = (a: AiUsage | null | undefined, b: { model: string; inputTokens
 });
 
 /** 1. Plan. Returns refused=true when the request is outside what the agent may do. */
+/**
+ * 0. Keep edits made in WP admin: merge them into the design before the agent plans, so the
+ * agent's import doesn't overwrite them (sites/sync.ts).
+ */
+export async function agentSyncStep({ sessionId }: { sessionId: string }): Promise<{ changes: number }> {
+  const { s, project } = await load(sessionId);
+  const t = Date.now();
+  const r = await syncWpEdits({ projectId: project.id, actorId: s.requestedBy, reason: "before AI edit" });
+  await log(sessionId, "wp.sync", { reason: "before AI edit" }, { designId: r.designId, version: r.version, changes: r.changes.map((c) => `${c.env}: ${c.summary}`), warnings: r.warnings }, true, Date.now() - t);
+  return { changes: r.changes.length };
+}
+
 export async function agentPlanStep({ sessionId }: { sessionId: string }): Promise<{ refused: boolean }> {
-  const { s, env } = await load(sessionId);
-  const d = env.designId ? await db.query.designs.findFirst({ where: eq(designs.id, env.designId) }) : undefined;
+  const { s, env, project } = await load(sessionId);
+  // The project's approved design is the newest intended content (it includes synced WP edits).
+  const baseId = project.approvedDesignId ?? env.designId;
+  const d = baseId ? await db.query.designs.findFirst({ where: eq(designs.id, baseId) }) : undefined;
   if (!d?.spec) throw new Error("The site has no deployed design");
   const t = Date.now();
   const { plan, usage } = await planAgentEdit(d.spec, s.request);

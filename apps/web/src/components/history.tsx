@@ -22,6 +22,22 @@ export function describeAudit(action: string, after: unknown, meta: unknown): st
     return `${kind} v${a.version ?? "?"} created`;
   }
   if (action === "project.revision_round_granted") return "Extra revision round granted";
+  if (action === "project.client_approval_changed") {
+    const v = (after as { requireClientApproval?: boolean | null })?.requireClientApproval;
+    return `Client approval set to ${v === null || v === undefined ? "agency default" : v ? "on" : "off"}`;
+  }
+  if (action === "agency.settings_changed") return `Agency default: client approval ${(after as { requireClientApproval?: boolean })?.requireClientApproval ? "on" : "off"}`;
+  if (action === "site.wp_edits_synced") {
+    const a = after as { version?: number; changes?: string[] };
+    const n = a?.changes?.length ?? 0;
+    return `Kept ${n} edit${n === 1 ? "" : "s"} made in WordPress (design v${a?.version ?? "?"})${n ? `: ${a!.changes!.slice(0, 3).map((c) => c.replace(/^\w+: /, "")).join("; ")}${n > 3 ? "…" : ""}` : ""}`;
+  }
+  if (action === "review_link.created") return "Client review link created";
+  if (action === "review_link.revoked") return "Client review link revoked";
+  if (action === "review_link.guest_joined") {
+    const a = after as { name?: string; email?: string };
+    return `${a?.name ?? "A guest"} (${a?.email ?? "?"}) opened the review link`;
+  }
   if (action === "site.created") return "WordPress site created";
   if (action === "site.credentials_viewed") return "WordPress password viewed";
   if (action === "snapshot.created") return "Manual snapshot taken";
@@ -32,6 +48,12 @@ export function describeAudit(action: string, after: unknown, meta: unknown): st
   if (action === "agent.change_applied") return `AI change approved: “${String((after as { request?: string })?.request ?? "").slice(0, 60)}”`;
   if (action === "agent.change_discarded") return `AI change discarded: “${String((after as { request?: string })?.request ?? "").slice(0, 60)}”`;
   return ACTION_LABELS[action] ?? action;
+}
+
+/** Actor shown for guests on a public review link (no user account). */
+function guestLabel(meta: unknown, after: unknown): string {
+  const g = (meta as { guest?: { name?: string } } | null)?.guest ?? ((meta as { reviewLinkId?: string } | null)?.reviewLinkId ? (after as { name?: string } | null) : null);
+  return g?.name ? `${g.name} (review link)` : "Unknown";
 }
 
 /** Project history from the append-only audit log. */
@@ -54,7 +76,7 @@ export async function ProjectHistory({ projectId, organizationId, limit = 30 }: 
             <span className="absolute -left-[5px] mt-1.5 h-2.5 w-2.5 rounded-full border-2 border-surface bg-primary" />
             <div className="font-medium">{describeAudit(a.action, a.after, a.meta)}</div>
             <div className="text-xs text-muted">
-              {a.actorType === "system" ? "System" : a.actorType === "ai_agent" ? "AI agent" : actorName ?? "Unknown"} · {timeAgo(a.createdAt)}
+              {a.actorType === "system" ? "System" : a.actorType === "ai_agent" ? "AI agent" : actorName ?? guestLabel(a.meta, a.after)} · {timeAgo(a.createdAt)}
             </div>
             {reason && <div className="mt-1 rounded-md bg-background px-2 py-1 text-xs">“{reason}”</div>}
           </li>

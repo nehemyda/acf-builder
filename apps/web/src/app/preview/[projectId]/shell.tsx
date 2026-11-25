@@ -4,14 +4,16 @@ import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  AlertTriangle, Check, CheckCircle2, ChevronLeft, Circle, Loader2, Monitor, MessageSquarePlus, RefreshCw, Send,
-  Smartphone, Sparkles, Tablet, Undo2, Wand2,
+  AlertTriangle, Check, CheckCircle2, ChevronLeft, Circle, Copy, Hammer, Link2, Loader2, Monitor, MessageSquarePlus, RefreshCw, Send,
+  Smartphone, Sparkles, Tablet, Undo2, UserRound, Wand2,
 } from "lucide-react";
 import { isAdmin, isStaff, STATUS_LABELS, type ProjectStatus, type Role } from "@acfb/shared";
 import type { AiUsage, DesignIssue } from "@acfb/db/schema";
 import { Badge, Button, StatusBadge, Textarea } from "@/components/ui";
 import { cn, timeAgo } from "@/lib/utils";
-import { addComment, approveDesign, approvePage, grantExtraRound, requestDesignChanges, resolveComment, staffDesignAction } from "../actions";
+import { guestAddComment, guestApproveDesign, guestApprovePage, guestRequestChanges } from "../../r/actions";
+import { addComment, approveAndBuild, approveDesign, approvePage, grantExtraRound, requestDesignChanges, resolveComment, staffDesignAction } from "../actions";
+import { createReviewLink, revokeReviewLink } from "../link-actions";
 
 export interface PreviewComment {
   id: string;
@@ -41,6 +43,39 @@ interface Props {
   versions: { id: string; version: number; status: string; source: string; createdAt: string; error: string | null }[];
   comments: PreviewComment[];
   approvedPages: string[];
+  /** Guest on a public review link (/r/<token>): acts as the client, no login. */
+  guest?: { token: string; renderKey: string; name: string };
+  /** Staff only: is the client's approval needed before WordPress is built? */
+  approvalRequired?: boolean;
+  /** Staff only: the project's active public review link (null = none). */
+  reviewLink?: ReviewLinkInfo | null;
+}
+
+export interface ReviewLinkInfo {
+  id: string;
+  url: string;
+  expiresAt: string;
+  lastUsedAt: string | null;
+}
+
+type ActionResult = Promise<{ ok: boolean; error?: string }>;
+
+/** Client-side decisions go through the review link for guests, through the session otherwise. */
+interface ReviewApi {
+  addComment: (i: Parameters<typeof addComment>[0]) => ActionResult;
+  approvePage: (projectId: string, designId: string, slug: string) => ActionResult;
+  approveDesign: (projectId: string, designId: string) => ActionResult;
+  requestDesignChanges: (projectId: string, designId: string) => ActionResult;
+}
+
+function reviewApi(guest: Props["guest"]): ReviewApi {
+  if (!guest) return { addComment, approvePage, approveDesign, requestDesignChanges: (p, d) => requestDesignChanges(p, d) };
+  return {
+    addComment: ({ projectId: _p, ...rest }) => guestAddComment(guest.token, rest),
+    approvePage: (_p, d, slug) => guestApprovePage(guest.token, d, slug),
+    approveDesign: (_p, d) => guestApproveDesign(guest.token, d),
+    requestDesignChanges: (_p, d) => guestRequestChanges(guest.token, d),
+  };
 }
 
 const DEVICES = [
@@ -53,13 +88,14 @@ const SOURCE_LABEL: Record<string, string> = {
   ai_generate: "AI design",
   ai_revision: "AI revision",
   starter: "Starter design",
-  manual_edit: "Manual edit",
+  manual_edit: "WordPress edits",
   agent_edit: "Agent edit",
 };
 
-export function PreviewShell({ project, viewer, design, versions, comments, approvedPages }: Props) {
+export function PreviewShell({ project, viewer, design, versions, comments, approvedPages, guest, approvalRequired = true, reviewLink }: Props) {
   const router = useRouter();
-  const staff = isStaff(viewer.role);
+  const staff = !guest && isStaff(viewer.role);
+  const api = useMemo(() => reviewApi(guest), [guest]);
   const [slug, setSlug] = useState(design?.pages[0]?.slug ?? "home");
   const [device, setDevice] = useState<(typeof DEVICES)[number]["key"]>("desktop");
   const [commentMode, setCommentMode] = useState(false);
@@ -82,7 +118,7 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
   const canComment =
     project.isCurrent &&
     (staff ? ["design_internal_review", "design_client_review", "design_revision"].includes(project.status) : project.status === "design_client_review");
-  const clientCanDecide = project.isCurrent && project.status === "design_client_review" && (viewer.role === "client" || isAdmin(viewer.role));
+  const clientCanDecide = project.isCurrent && project.status === "design_client_review" && (Boolean(guest) || viewer.role === "client" || isAdmin(viewer.role));
 
   // Keep generating pages fresh.
   useEffect(() => {
@@ -144,15 +180,21 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
     });
 
   const backHref = staff ? `/admin/projects/${project.id}` : `/portal/projects/${project.id}`;
-  const frameSrc = design ? `/render/${design.id}/${slug}?bridge=1` : "about:blank";
+  const frameSrc = design ? `/render/${design.id}/${slug}?bridge=1${guest ? `&k=${encodeURIComponent(guest.renderKey)}` : ""}` : "about:blank";
 
   return (
     <div className="flex h-screen flex-col bg-background">
       {/* Top bar */}
       <header className="flex flex-wrap items-center gap-3 border-b border-border bg-surface px-4 py-2">
-        <Link href={backHref} className="flex items-center gap-1 text-sm text-muted hover:text-foreground">
-          <ChevronLeft size={16} /> Back
-        </Link>
+        {guest ? (
+          <span className="flex items-center gap-1.5 rounded-full bg-background px-2.5 py-1 text-xs text-muted" title="Your name is shown on your comments and approvals">
+            <UserRound size={14} /> {guest.name}
+          </span>
+        ) : (
+          <Link href={backHref} className="flex items-center gap-1 text-sm text-muted hover:text-foreground">
+            <ChevronLeft size={16} /> Back
+          </Link>
+        )}
         <div className="min-w-0">
           <div className="truncate font-semibold leading-tight">{project.name}</div>
           <div className="flex items-center gap-2 text-xs text-muted">
@@ -247,9 +289,12 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
               openCount={openCount}
               busy={busy}
               run={run}
+              api={api}
+              approvalRequired={approvalRequired}
             />
             {error && <p className="text-sm text-danger">{error}</p>}
           </div>
+          {staff && design && reviewLink !== undefined && <ReviewLinkBox projectId={project.id} link={reviewLink} status={project.status} />}
 
           <div className="flex border-b border-border text-sm">
             {(["comments", ...(staff ? (["notes", "versions"] as const) : [])] as const).map((t) => (
@@ -276,7 +321,7 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
                         disabled={busy || !draft.trim()}
                         onClick={() =>
                           run(
-                            () => addComment({ projectId: project.id, designId: design.id, pageSlug: slug, sectionId: pending.sectionId, anchor: { xPct: pending.xPct, yPct: pending.yPct, viewport: pending.viewport }, body: draft }),
+                            () => api.addComment({ projectId: project.id, designId: design.id, pageSlug: slug, sectionId: pending.sectionId, anchor: { xPct: pending.xPct, yPct: pending.yPct, viewport: pending.viewport }, body: draft }),
                             () => {
                               setDraft("");
                               setPending(null);
@@ -421,6 +466,8 @@ function Actions({
   openCount,
   busy,
   run,
+  api,
+  approvalRequired,
 }: {
   project: Props["project"];
   design: Props["design"];
@@ -433,6 +480,8 @@ function Actions({
   openCount: number;
   busy: boolean;
   run: (fn: () => Promise<{ ok: boolean; error?: string }>, after?: () => void) => void;
+  api: ReviewApi;
+  approvalRequired: boolean;
 }) {
   const [instructions, setInstructions] = useState("");
   const [scope, setScope] = useState<"site" | "page">("site");
@@ -458,8 +507,20 @@ function Actions({
   if (staff && s === "design_internal_review") {
     return (
       <div className="space-y-3">
-        <div className="text-sm font-medium">Internal review</div>
-        <Button className="w-full" disabled={busy} onClick={() => run(() => staffDesignAction({ projectId: project.id, to: "design_client_review" }))}>
+        <div className="flex items-center justify-between text-sm">
+          <span className="font-medium">Internal review</span>
+          <Badge tone={approvalRequired ? "primary" : "warning"}>Client approval {approvalRequired ? "on" : "off"}</Badge>
+        </div>
+        {!approvalRequired && admin && design && (
+          <>
+            <Button className="w-full" disabled={busy} onClick={() => run(() => approveAndBuild(project.id, design.id))}>
+              <Hammer size={16} /> Approve &amp; build WordPress
+            </Button>
+            <p className="-mt-1 text-xs text-muted">Client approval is off for this project, so your approval starts the build.</p>
+          </>
+        )}
+        {!approvalRequired && !admin && <p className="text-xs text-muted">Client approval is off: an Admin approves this design to start the build.</p>}
+        <Button className="w-full" variant={approvalRequired ? "primary" : "secondary"} disabled={busy} onClick={() => run(() => staffDesignAction({ projectId: project.id, to: "design_client_review" }))}>
           <Send size={16} /> Send preview to client
         </Button>
         <details className="rounded-lg border border-border p-3">
@@ -521,15 +582,15 @@ function Actions({
             <CheckCircle2 size={16} /> “{pageTitle}” approved
           </p>
         ) : (
-          <Button className="w-full" variant="secondary" disabled={busy} onClick={() => design && run(() => approvePage(project.id, design.id, slug))}>
+          <Button className="w-full" variant="secondary" disabled={busy} onClick={() => design && run(() => api.approvePage(project.id, design.id, slug))}>
             <Check size={16} /> Approve “{pageTitle}”
           </Button>
         )}
-        <Button className="w-full" disabled={busy || !allApproved} onClick={() => design && run(() => approveDesign(project.id, design.id))} title={allApproved ? undefined : "Approve every page first"}>
+        <Button className="w-full" disabled={busy || !allApproved} onClick={() => design && run(() => api.approveDesign(project.id, design.id))} title={allApproved ? undefined : "Approve every page first"}>
           <CheckCircle2 size={16} /> Approve whole design
         </Button>
         <div className="border-t border-border pt-3">
-          <Button className="w-full" variant="ghost" disabled={busy || openCount === 0 || roundsLeft <= 0} onClick={() => design && run(() => requestDesignChanges(project.id, design.id))}>
+          <Button className="w-full" variant="ghost" disabled={busy || openCount === 0 || roundsLeft <= 0} onClick={() => design && run(() => api.requestDesignChanges(project.id, design.id))}>
             Request changes ({openCount} comment{openCount === 1 ? "" : "s"})
           </Button>
           <p className="mt-1 text-center text-xs text-muted">
@@ -546,4 +607,73 @@ function Actions({
   }
 
   return <p className="text-sm text-muted">Status: {STATUS_LABELS[s]}</p>;
+}
+
+/** Staff: the project's public review link (no login, like markup.io). */
+function ReviewLinkBox({ projectId, link, status }: { projectId: string; link: ReviewLinkInfo | null; status: ProjectStatus }) {
+  const router = useRouter();
+  const [busy, start] = useTransition();
+  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const daysLeft = link ? Math.max(0, Math.ceil((new Date(link.expiresAt).getTime() - Date.now()) / 86_400_000)) : 0;
+
+  const act = (fn: () => Promise<{ ok: boolean; error?: string; url?: string }>) =>
+    start(async () => {
+      setError(null);
+      const r = await fn();
+      if (!r.ok) return setError(r.error ?? "Something went wrong");
+      if (r.url) {
+        await navigator.clipboard?.writeText(r.url).catch(() => undefined);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      }
+      router.refresh();
+    });
+
+  return (
+    <div className="space-y-2 border-b border-border p-4 text-sm">
+      <div className="flex items-center gap-2 font-medium">
+        <Link2 size={14} className="text-muted" /> Client review link
+      </div>
+      {link ? (
+        <>
+          <div className="flex gap-1.5">
+            <input readOnly value={link.url} aria-label="Review link" className="h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2 font-mono text-[11px]" onFocus={(e) => e.currentTarget.select()} />
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={async () => {
+                await navigator.clipboard?.writeText(link.url).catch(() => undefined);
+                setCopied(true);
+                setTimeout(() => setCopied(false), 2000);
+              }}
+            >
+              {copied ? <Check size={14} /> : <Copy size={14} />}
+            </Button>
+          </div>
+          <p className="text-xs text-muted">
+            Anyone with this link can comment and approve after entering their name and email. Expires in {daysLeft} day{daysLeft === 1 ? "" : "s"}
+            {link.lastUsedAt ? ` · last used ${timeAgo(link.lastUsedAt)}` : " · not opened yet"}.
+            {status === "design_internal_review" && " The client sees the design once you send the preview."}
+          </p>
+          <div className="flex gap-3 text-xs">
+            <button className="cursor-pointer text-primary hover:underline disabled:opacity-50" disabled={busy} onClick={() => act(() => createReviewLink(projectId))}>
+              New link
+            </button>
+            <button className="cursor-pointer text-danger hover:underline disabled:opacity-50" disabled={busy} onClick={() => act(() => revokeReviewLink(projectId, link.id))}>
+              Revoke
+            </button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="text-xs text-muted">Share a public link: the client comments with pins and approves without logging in.</p>
+          <Button size="sm" variant="secondary" disabled={busy} onClick={() => act(() => createReviewLink(projectId))}>
+            <Link2 size={14} /> {copied ? "Link copied" : "Create review link"}
+          </Button>
+        </>
+      )}
+      {error && <p className="text-xs text-danger">{error}</p>}
+    </div>
+  );
 }

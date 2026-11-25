@@ -153,6 +153,12 @@ export const projects = pgTable(
     approvedDesignId: uuid("approved_design_id"),
     /** Design version currently shown for review. */
     currentDesignId: uuid("current_design_id"),
+    /**
+     * Must the client approve the design before WordPress is built?
+     * null = use the agency default (organizations.settings.requireClientApproval, default true).
+     * false = an Admin approves in internal review and the build starts ("Approve & build").
+     */
+    requireClientApproval: boolean("require_client_approval"),
     ...timestamps,
   },
   (t) => [index("projects_org_status_idx").on(t.organizationId, t.status), index("projects_client_idx").on(t.clientId)],
@@ -225,10 +231,12 @@ export const approvals = pgTable(
     targetId: uuid("target_id"),
     pageSlug: text("page_slug"),
     decision: approvalDecisionEnum("decision").notNull(),
-    byUserId: text("by_user_id")
-      .notNull()
-      .references(() => user.id),
+    /** Signed-in user; null when a guest decided through a public review link. */
+    byUserId: text("by_user_id").references(() => user.id),
     onBehalfOf: text("on_behalf_of").references(() => user.id),
+    reviewLinkId: uuid("review_link_id"),
+    guestName: text("guest_name"),
+    guestEmail: text("guest_email"),
     ip: text("ip"),
     userAgent: text("user_agent"),
     note: text("note"),
@@ -380,9 +388,11 @@ export const designComments = pgTable(
     /** Pin position inside the section, in % of its box, plus the viewport it was made on. */
     anchor: jsonb("anchor").$type<{ xPct: number; yPct: number; viewport: number }>(),
     body: text("body").notNull(),
-    authorId: text("author_id")
-      .notNull()
-      .references(() => user.id),
+    /** Signed-in author; null when a guest commented through a public review link. */
+    authorId: text("author_id").references(() => user.id),
+    reviewLinkId: uuid("review_link_id"),
+    guestName: text("guest_name"),
+    guestEmail: text("guest_email"),
     parentId: uuid("parent_id"),
     round: integer("round").notNull().default(0),
     resolvedAt: timestamp("resolved_at", { withTimezone: true }),
@@ -390,6 +400,31 @@ export const designComments = pgTable(
     ...timestamps,
   },
   (t) => [index("design_comments_project_idx").on(t.projectId), index("design_comments_design_idx").on(t.designId)],
+);
+
+/**
+ * Public design-review links (no login, like markup.io). The token is stored hashed for lookup
+ * and encrypted so staff can copy the link again; revoked or expired links stop working.
+ */
+export const reviewLinks = pgTable(
+  "review_links",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id),
+    tokenHash: text("token_hash").notNull().unique(),
+    tokenEnc: text("token_enc").notNull(),
+    createdBy: text("created_by").references(() => user.id),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("review_links_project_idx").on(t.projectId)],
 );
 
 /* ---------------- Sites (Phase 3) ---------------- */
@@ -440,6 +475,12 @@ export const siteEnvironments = pgTable(
     currentStep: text("current_step"),
     themeCommit: text("theme_commit"),
     designId: uuid("design_id"),
+    /**
+     * WordPress content as exported at the last WP-edit sync (theme tools/export.php). Null right
+     * after an import (the content then equals the import payload of designId). The next sync
+     * diffs against this, so only edits made since are merged into the design.
+     */
+    wpBaseline: jsonb("wp_baseline"),
     wpVersion: text("wp_version"),
     phpVersion: text("php_version"),
     lastBuiltAt: timestamp("last_built_at", { withTimezone: true }),
@@ -479,6 +520,8 @@ export const snapshots = pgTable(
     resticSnapshotId: text("restic_snapshot_id").notNull(),
     themeCommit: text("theme_commit"),
     designId: uuid("design_id"),
+    /** The environment's WP-edit sync baseline when the snapshot was taken (restored with it). */
+    wpBaseline: jsonb("wp_baseline"),
     sizeBytes: integer("size_bytes"),
     note: text("note"),
     createdBy: text("created_by"),

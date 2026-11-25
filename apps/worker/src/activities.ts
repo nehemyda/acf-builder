@@ -1,4 +1,6 @@
 import nodemailer from "nodemailer";
+import { ApplicationFailure } from "@temporalio/activity";
+import { clientApprovalRequired } from "@acfb/db/settings";
 import { db, memberships, notifications, projects, sql, user, writeAudit, and, eq, inArray } from "@acfb/db";
 import { findTransition, type ProjectStatus, type Role, type TransitionRequest } from "@acfb/shared";
 
@@ -27,6 +29,14 @@ export async function applyTransition(input: { projectId: string; from: ProjectS
   const rule = findTransition(from, req.to);
   const label = rule?.label ?? (from === "on_hold" ? "Resume project" : `${from} → ${req.to}`);
   const designId = typeof req.meta?.designId === "string" ? req.meta.designId : undefined;
+
+  // "Approve & build" skips client review: allowed only when client approval is OFF for this
+  // project, and it must name the design version it locks for the build.
+  if (from === "design_internal_review" && req.to === "design_approved") {
+    const { required } = await clientApprovalRequired(projectId);
+    if (required) throw ApplicationFailure.nonRetryable("This project needs the client's approval. Send the preview to the client, or turn client approval off first.", "InvalidTransition");
+    if (!designId) throw ApplicationFailure.nonRetryable("Approve & build needs the design version to lock.", "InvalidTransition");
+  }
 
   const project = await db.transaction(async (tx) => {
     const updated = await tx
@@ -142,5 +152,6 @@ async function notifyForTransition(p: ProjectRow, from: ProjectStatus, req: Tran
   }
 }
 export * from "./sites/activities";
+export { syncWpEdits } from "./sites/sync";
 export * from "./qa/activities";
 export * from "./agent/activities";
