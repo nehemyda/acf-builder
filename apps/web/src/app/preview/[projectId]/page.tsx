@@ -4,6 +4,7 @@ import { isAdmin, isStaff, type ProjectStatus } from "@acfb/shared";
 import { clientApprovalRequired } from "@acfb/db/settings";
 import { loadAppliedChanges, loadPreviewComments } from "@/lib/preview-data";
 import { activeReviewLink } from "@/lib/review-links";
+import { loadBuildProgress } from "@/lib/build-progress";
 import { getAccessibleProject, requireUser } from "@/lib/session";
 import { PreviewShell } from "./shell";
 
@@ -69,6 +70,7 @@ export default async function PreviewPage({ params, searchParams }: PageProps<"/
       comments={comments}
       appliedChanges={appliedChanges}
       approvedPages={pageApprovals}
+      progress={await loadBuildProgress(p.id, p.status)}
       {...(staff ? { approvalRequired: (await clientApprovalRequired(p.id)).required, reviewLink: await activeReviewLink(p.id) } : {})}
     />
   );

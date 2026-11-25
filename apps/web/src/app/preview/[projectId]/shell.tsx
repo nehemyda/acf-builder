@@ -1,5 +1,7 @@
 "use client";
 
+import { BuildProgress } from "@/components/build-progress";
+import { PROGRESS_STATES, type BuildProgressInfo } from "@/lib/build-progress-types";
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -65,6 +67,8 @@ interface Props {
   approvalRequired?: boolean;
   /** Staff only: the project's active public review link (null = none). */
   reviewLink?: ReviewLinkInfo | null;
+  /** After approval: build / QA / launch progress (null before approval). */
+  progress?: BuildProgressInfo | null;
 }
 
 export interface ReviewLinkInfo {
@@ -491,7 +495,7 @@ const SOURCE_LABEL: Record<string, string> = {
   agent_edit: "Agent edit",
 };
 
-export function PreviewShell({ project, viewer, design, versions, comments, appliedChanges = [], approvedPages, guest, approvalRequired = true, reviewLink }: Props) {
+export function PreviewShell({ project, viewer, design, versions, comments, appliedChanges = [], approvedPages, guest, approvalRequired = true, reviewLink, progress = null }: Props) {
   const router = useRouter();
   const staff = !guest && isStaff(viewer.role);
   const api = useMemo(() => reviewApi(guest), [guest]);
@@ -1038,6 +1042,7 @@ export function PreviewShell({ project, viewer, design, versions, comments, appl
                   api={api}
                   approvalRequired={approvalRequired}
                   gate={gate}
+                  progress={progress}
                 />
                 {staff && design && reviewLink !== undefined && (
                   <div className="-mx-4 border-t border-border">
@@ -1495,6 +1500,7 @@ function Actions({
   api,
   approvalRequired,
   gate,
+  progress,
 }: {
   project: Props["project"];
   design: Props["design"];
@@ -1510,6 +1516,7 @@ function Actions({
   api: ReviewApi;
   approvalRequired: boolean;
   gate: (fn: () => void) => void;
+  progress: BuildProgressInfo | null;
 }) {
   const [instructions, setInstructions] = useState("");
   const [confirmApprove, setConfirmApprove] = useState(false);
@@ -1643,6 +1650,19 @@ function Actions({
             </Button>
           )}
         </div>
+      </div>
+    );
+  }
+
+  if (PROGRESS_STATES.includes(s)) {
+    return (
+      <div className="space-y-2">
+        <p className="text-sm text-muted">{s === "ready_for_launch" || s === "live"
+            ? "Design approved — the website was built from this version."
+            : staff
+              ? "Design approved — the website is being built from it."
+              : "Thanks for approving! Your website is being built from this design."}</p>
+        <BuildProgress status={s} info={progress} />
       </div>
     );
   }

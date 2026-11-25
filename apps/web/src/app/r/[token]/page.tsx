@@ -3,6 +3,7 @@ import { and, approvals, db, designs, eq, withDbContext } from "@acfb/db";
 import { signPreviewToken } from "@acfb/shared/sign";
 import { PreviewShell } from "@/app/preview/[projectId]/shell";
 import { loadAppliedChanges, loadPreviewComments } from "@/lib/preview-data";
+import { loadBuildProgress } from "@/lib/build-progress";
 import { getGuest, LINK_VISIBLE, resolveReviewLink } from "@/lib/review-links";
 
 export const dynamic = "force-dynamic";
@@ -48,7 +49,8 @@ export default async function ReviewLinkPage({ params }: PageProps<"/r/[token]">
     const pageApprovals = (await db.query.approvals.findMany({ where: and(eq(approvals.targetId, d.id), eq(approvals.kind, "design_page")) }))
       .map((a) => a.pageSlug!)
       .filter(Boolean);
-    return { d, spec: d.spec, comments, pageApprovals, appliedChanges };
+    const progress = await loadBuildProgress(p.id, p.status);
+    return { d, spec: d.spec, comments, pageApprovals, appliedChanges, progress };
   });
   if (!data) return <Notice title={p.name} body="The design isn't available right now. Please try again in a minute." />;
   const { d, comments, pageApprovals, appliedChanges } = data;
@@ -73,6 +75,7 @@ export default async function ReviewLinkPage({ params }: PageProps<"/r/[token]">
       comments={comments}
       appliedChanges={appliedChanges}
       approvedPages={pageApprovals}
+      progress={data.progress}
     />
   );
 }

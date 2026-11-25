@@ -1,5 +1,6 @@
 import { and, auditLogs, db, deployments, desc, eq, inArray, qaRuns, siteEnvironments, sites, snapshots, sql } from "@acfb/db";
 import { isAdmin, type ProjectStatus, type Role } from "@acfb/shared";
+import { loadBuildProgress } from "@/lib/build-progress";
 import { SiteControls } from "./site-controls";
 
 const SITE_STATES: ProjectStatus[] = ["provisioning", "building", "build_failed", "qa", "qa_failed", "ready_for_launch", "launching", "live"];
@@ -30,6 +31,7 @@ export async function SiteCard({ project, role }: { project: { id: string; statu
   const qa = await db.query.qaRuns.findFirst({ where: eq(qaRuns.projectId, project.id), orderBy: desc(qaRuns.createdAt) });
   const placeholders = qa?.checks.filter((c) => c.category === "content").reduce((n, c) => n + (c.value ?? 0), 0) ?? 0;
   void sql;
+  const progress = await loadBuildProgress(project.id, project.status);
 
   return (
     <SiteControls
@@ -38,6 +40,7 @@ export async function SiteCard({ project, role }: { project: { id: string; statu
       admin={isAdmin(role)}
       failure={failure}
       placeholders={placeholders}
+      progress={progress}
       site={site ? { slug: site.slug, status: site.status, wpAdminUser: site.wpAdminUser, repo: site.gitRepoPath } : null}
       env={
         env

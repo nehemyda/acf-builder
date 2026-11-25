@@ -7,6 +7,8 @@ import type { ProjectStatus } from "@acfb/shared";
 import { publishToLive, pullWordPressEdits, restoreSiteSnapshot, revealWpPassword, takeManualSnapshot } from "@/app/admin/site-actions";
 import { staffTransition } from "@/app/admin/actions";
 import { Badge, Button, Card } from "@/components/ui";
+import { BuildProgress } from "@/components/build-progress";
+import type { BuildProgressInfo } from "@/lib/build-progress-types";
 import { cn, timeAgo } from "@/lib/utils";
 
 interface Props {
@@ -20,6 +22,7 @@ interface Props {
   env: { url: string; currentStep: string | null; steps: string[]; themeCommit: string | null; wpVersion: string | null; phpVersion: string | null; lastBuiltAt: string | null } | null;
   deployments: { id: string; status: string; trigger: string; error: string | null; toCommit: string | null; createdAt: string }[];
   snapshots: { id: string; env: string; reason: string; note: string | null; themeCommit: string | null; sizeBytes: number | null; createdAt: string }[];
+  progress: BuildProgressInfo | null;
 }
 
 const STEPS: [string, string][] = [
@@ -46,7 +49,7 @@ const REASON: Record<string, string> = {
 
 const fmtSize = (b: number | null) => (b ? (b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.round(b / 1e3)} KB`) : "");
 
-export function SiteControls({ projectId, status, admin, failure, placeholders, live, site, env, deployments, snapshots }: Props) {
+export function SiteControls({ projectId, status, admin, failure, placeholders, live, site, env, deployments, snapshots, progress }: Props) {
   const router = useRouter();
   const [busy, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -82,7 +85,9 @@ export function SiteControls({ projectId, status, admin, failure, placeholders, 
         {site && <Badge tone={site.status === "ready" ? "success" : site.status === "error" ? "danger" : "primary"}>{site.status}</Badge>}
       </div>
 
-      {working && (
+      {/* Build → QA → launch: the stage tracker; other background work (AI edit, publish) keeps the simple banner. */}
+      {["provisioning", "building", "build_failed", "qa", "qa_failed", "ready_for_launch", "launching"].includes(status) && <BuildProgress status={status} info={progress} />}
+      {working && !["provisioning", "building", "launching"].includes(status) && (
         <div className="flex items-center gap-2 rounded-lg bg-primary-soft px-3 py-2 text-sm text-primary">
           <Loader2 size={14} className="animate-spin" /> {live?.currentStep ?? env?.currentStep ?? (status === "provisioning" ? "Provisioning…" : status === "launching" ? "Launching…" : "Building…")}
         </div>
