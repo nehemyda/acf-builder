@@ -38,6 +38,37 @@ export async function loadPreviewComments(designId: string, viewer: CommentViewe
           : null,
       // Only in the current round: comments already sent for changes are frozen.
       canChange: mine && c.round === revisionRound,
+      // The AI's note on a comment it couldn't apply in the last revision (it stayed open).
+      aiOutcome: c.aiOutcome && c.aiOutcome.designId === designId ? { done: c.aiOutcome.done, change: c.aiOutcome.change } : null,
     };
   });
+}
+
+/** Comments the AI applied to make this design version: per-pin summaries for the next review. */
+export interface AppliedChange {
+  id: string;
+  body: string;
+  author: string;
+  change: string;
+  device: number | null;
+  screenshot: { assetId: string; width: number; height: number; pin: { x: number; y: number } | null } | null;
+}
+
+export async function loadAppliedChanges(designId: string): Promise<AppliedChange[]> {
+  const rows = await db
+    .select({ c: designComments, author: user.name })
+    .from(designComments)
+    .leftJoin(user, eq(user.id, designComments.authorId))
+    .where(and(eq(designComments.resolvedInDesignId, designId), isNull(designComments.deletedAt)))
+    .orderBy(designComments.createdAt);
+  return rows
+    .filter(({ c }) => c.aiOutcome?.done)
+    .map(({ c, author }) => ({
+      id: c.id,
+      body: c.body,
+      author: author ?? (c.guestName ? `${c.guestName} (via link)` : "Guest"),
+      change: c.aiOutcome!.change,
+      device: c.anchor?.viewport ?? null,
+      screenshot: c.screenshot ? { assetId: c.screenshot.assetId, width: c.screenshot.width, height: c.screenshot.height, pin: c.screenshot.pin ?? null } : null,
+    }));
 }

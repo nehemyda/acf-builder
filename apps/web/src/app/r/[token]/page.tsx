@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { and, approvals, db, designs, eq, withDbContext } from "@acfb/db";
 import { signPreviewToken } from "@acfb/shared/sign";
 import { PreviewShell } from "@/app/preview/[projectId]/shell";
-import { loadPreviewComments } from "@/lib/preview-data";
+import { loadAppliedChanges, loadPreviewComments } from "@/lib/preview-data";
 import { getGuest, LINK_VISIBLE, resolveReviewLink } from "@/lib/review-links";
 
 export const dynamic = "force-dynamic";
@@ -44,13 +44,14 @@ export default async function ReviewLinkPage({ params }: PageProps<"/r/[token]">
     const d = await db.query.designs.findFirst({ where: and(eq(designs.id, currentDesignId), eq(designs.projectId, p.id)) });
     if (!d?.spec) return null;
     const comments = await loadPreviewComments(d.id, { guest: guest ? { linkId: link.id, email: guest.email } : null }, p.revisionRound);
+    const appliedChanges = await loadAppliedChanges(d.id);
     const pageApprovals = (await db.query.approvals.findMany({ where: and(eq(approvals.targetId, d.id), eq(approvals.kind, "design_page")) }))
       .map((a) => a.pageSlug!)
       .filter(Boolean);
-    return { d, spec: d.spec, comments, pageApprovals };
+    return { d, spec: d.spec, comments, pageApprovals, appliedChanges };
   });
   if (!data) return <Notice title={p.name} body="The design isn't available right now. Please try again in a minute." />;
-  const { d, comments, pageApprovals } = data;
+  const { d, comments, pageApprovals, appliedChanges } = data;
 
   return (
     <PreviewShell
@@ -70,6 +71,7 @@ export default async function ReviewLinkPage({ params }: PageProps<"/r/[token]">
       }}
       versions={[]}
       comments={comments}
+      appliedChanges={appliedChanges}
       approvedPages={pageApprovals}
     />
   );

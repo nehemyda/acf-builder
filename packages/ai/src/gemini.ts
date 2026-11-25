@@ -20,6 +20,7 @@ import {
 } from "@acfb/design-spec";
 import type { DesignInput } from "./input";
 import { starterDesign } from "./starter";
+import { imageLegend, sectionImageSet, type NoteImage } from "./engine/images";
 import { reviseComposed } from "./engine/revise";
 
 export interface AiUsageTotals {
@@ -340,11 +341,13 @@ ${briefJson(input)}`,
 /* ---------- Revisions (client comments / self-review fixes) ---------- */
 
 export interface RevisionNote {
+  /** Reviewer comment id: the result reports back on each one (applied or not, and what changed). */
+  id?: string;
   pageSlug: string;
   sectionId?: string | null;
   note: string;
-  /** Images the reviewer attached to this comment ("make it look like this"). */
-  images?: { data: Uint8Array; mediaType: string }[];
+  /** Screenshot of the pinned spot and images the reviewer attached ("make it look like this"). */
+  images?: NoteImage[];
 }
 
 /**
@@ -352,32 +355,53 @@ export interface RevisionNote {
  * schemas that cover a whole page). Notes without a section are first routed
  * to the sections they concern. Sections nobody mentioned stay unchanged.
  */
-/** Adds the reviewer's attached images (if any) to a prompt. */
-function withImages(text: string, images?: { data: Uint8Array; mediaType: string }[]): string | { text: string; images: PromptImage[] } {
+/** Adds the comments' images (if any) to a prompt, with a legend. */
+function withImages(text: string, images?: NoteImage[]): string | { text: string; images: PromptImage[] } {
   if (!images?.length) return text;
-  return { text: `${text}\n\n${images.length} image(s) follow: screenshots of the pinned spot (a red numbered pin marks it) and any reference images the reviewer attached. Use them to understand the feedback (where, style, layout, example). Don't copy text or logos from reference images.`, images };
+  return { text: `${text}${imageLegend(images)}`, images };
 }
 
-export async function reviseDesignWithAI(spec: DesignSpec, notes: RevisionNote[], input: DesignInput, opts: { fast?: boolean } = {}): Promise<GenerateResult & { summary: string[] }> {
+/** What happened to one reviewer comment in an AI revision. */
+export interface NoteOutcome {
+  done: boolean;
+  /** Short sentence for the client: what changed, or why it wasn't changed. */
+  change: string;
+}
+
+export async function reviseDesignWithAI(
+  spec: DesignSpec,
+  notes: RevisionNote[],
+  input: DesignInput,
+  opts: { fast?: boolean } = {},
+): Promise<GenerateResult & { summary: string[]; outcomes: Record<string, NoteOutcome> }> {
+  // Every note gets an id so the AI can report on it (comments pass their own).
+  notes = notes.map((n, i) => ({ ...n, id: n.id ?? `note${i + 1}` }));
+  const outcomes: Record<string, NoteOutcome> = {};
+  const setOutcome = (id: string | undefined, o: NoteOutcome) => {
+    if (id) outcomes[id] = o;
+  };
   const ai = new Session({ fast: opts.fast });
   const next: DesignSpec = JSON.parse(JSON.stringify(spec));
   const summary: string[] = [];
   const issues: SpecIssue[] = [];
   const photos = JSON.stringify(input.photos.map((p) => ({ assetId: p.assetId, tag: p.tag })));
   let tokenNotes: string[] = [];
+  let tokenNoteIds: string[] = [];
 
   for (const page of next.pages) {
     const list = notes.filter((n) => n.pageSlug === page.slug);
     if (list.length === 0) continue;
     const ids = new Set(page.sections.map((s) => s.id));
-    const perSection = new Map<string, string[]>();
-    const sectionImages = new Map<string, { data: Uint8Array; mediaType: string }[]>();
-    const loose: string[] = [];
+    type Item = { id: string; note: string };
+    const perSection = new Map<string, Item[]>();
+    const noteImages = new Map<string, { id: string; images?: NoteImage[] }[]>();
+    const loose: Item[] = [];
     for (const n of list) {
+      const item = { id: n.id!, note: n.note };
       if (n.sectionId && ids.has(n.sectionId)) {
-        perSection.set(n.sectionId, [...(perSection.get(n.sectionId) ?? []), n.note]);
-        if (n.images?.length) sectionImages.set(n.sectionId, [...(sectionImages.get(n.sectionId) ?? []), ...n.images].slice(0, 6));
-      } else loose.push(n.note);
+        perSection.set(n.sectionId, [...(perSection.get(n.sectionId) ?? []), item]);
+        if (n.images?.length) noteImages.set(n.sectionId, [...(noteImages.get(n.sectionId) ?? []), { id: n.id!, images: n.images }]);
+      } else loose.push(item);
     }
 
     // Route page-level notes (no pinned section) to sections and/or tokens.
@@ -386,21 +410,40 @@ export async function reviseDesignWithAI(spec: DesignSpec, notes: RevisionNote[]
         z.object({ sectionIds: z.array(z.enum([...ids] as [string, ...string[]])).max(6), changesColorsOrFonts: z.boolean() }),
         SYSTEM,
         `Which sections of the "${page.title}" page does this feedback concern? Also say if it asks to change site colors or fonts.
-Feedback:\n${loose.map((l) => `- ${l}`).join("\n")}
+Feedback:\n${loose.map((l) => `- ${l.note}`).join("\n")}
 Sections: ${page.sections.map((s) => `${s.id} (${s.type}: ${JSON.stringify(s.fields).slice(0, 120)})`).join("\n")}`,
       );
       for (const id of route.sectionIds) perSection.set(id, [...(perSection.get(id) ?? []), ...loose]);
-      if (route.changesColorsOrFonts) tokenNotes = [...tokenNotes, ...loose];
+      if (route.changesColorsOrFonts) {
+        tokenNotes = [...tokenNotes, ...loose.map((l) => l.note)];
+        tokenNoteIds = [...tokenNoteIds, ...loose.map((l) => l.id)];
+      }
+      if (!route.sectionIds.length && !route.changesColorsOrFonts) {
+        for (const l of loose) setOutcome(l.id, { done: false, change: "Couldn't tell which part of the page this is about — please place the pin on the exact spot." });
+      }
     }
 
     // Sections are independent: revise up to 4 at a time (self-review was the slowest step).
     const jobs = [...perSection];
-    const reviseOne = async ([id, sectionNotes]: [string, string[]]) => {
+    const reviseOne = async ([id, items]: [string, Item[]]) => {
       const idx = page.sections.findIndex((s) => s.id === id);
       const s = page.sections[idx]!;
+      const sectionNotes = items.map((i) => i.note);
+      const noteIds = items.map((i) => i.id);
+      /** Records the AI's per-comment report; comments it forgot get the section summary. */
+      const report = (applied: { id: string; done: boolean; change: string }[], fallback: string) => {
+        for (const it of items) {
+          const a = applied.find((x) => x.id === it.id);
+          setOutcome(it.id, a ? { done: a.done, change: a.change || fallback } : { done: true, change: fallback });
+        }
+      };
+      const failAll = (why: string) => {
+        for (const it of items) setOutcome(it.id, { done: false, change: `Not changed: ${why}` });
+      };
       if (s.type === "composed") {
         const r = await reviseComposed(ai, next, s.fields, s.background, sectionNotes, {
-          images: sectionImages.get(id),
+          noteIds,
+          images: sectionImageSet(noteImages.get(id) ?? []),
           pageTitle: page.title,
           photos: input.photos.map((p) => `${p.assetId} (${p.tag ?? "other"}: ${p.name})`),
           photoIds: new Set(input.photos.map((p) => p.assetId)),
@@ -409,8 +452,10 @@ Sections: ${page.sections.map((s) => `${s.id} (${s.type}: ${JSON.stringify(s.fie
         if (r.fields) {
           page.sections[idx] = { ...s, fields: r.fields } as PageSectionT;
           summary.push(`${page.title} › ${s.fields.name}: ${sectionNotes.join("; ").slice(0, 180)}`);
+          report(r.applied, `Updated the “${s.fields.name}” section as asked.`);
         } else {
           issues.push({ level: "warning", path: `pages.${page.slug}.${id}`, message: `Could not apply feedback to this section: ${r.problems.join("; ").slice(0, 160)}` });
+          failAll("the AI couldn't produce a valid version of this section. The team will look at it.");
         }
         return;
       }
@@ -421,21 +466,25 @@ Sections: ${page.sections.map((s) => `${s.id} (${s.type}: ${JSON.stringify(s.fie
             background: z.enum(BACKGROUNDS),
             fields: SECTION_FIELDS[s.type],
             summary: z.string().max(200),
+            applied: z.array(z.object({ id: z.string(), done: z.boolean(), change: z.string() })),
           }),
           SYSTEM,
           withImages(
             `Revise this "${s.type}" section on the "${page.title}" page. Do exactly what the feedback asks; keep everything else the same.
-Feedback:\n${sectionNotes.map((l) => `- ${l}`).join("\n")}
+Feedback:\n${items.map((l) => `- [${l.id}] ${l.note}`).join("\n")}
+In "applied", report on each feedback id (${noteIds.join(", ")}): done or not, and one short sentence the client will read (what you changed, or why not). "done" is true ONLY if you changed the section for it; ignored, impossible or empty requests are done: false.
 
 Current section: ${JSON.stringify({ variant: s.variant, background: s.background, fields: s.fields })}
 Allowed variants: ${SECTION_VARIANTS[s.type].join(", ")}. Client photos you may use: ${photos}`,
-            sectionImages.get(id),
+            sectionImageSet(noteImages.get(id) ?? []),
           ),
         );
         page.sections[idx] = { ...s, variant: out.variant, background: out.background, fields: out.fields } as PageSectionT;
         summary.push(`${page.title} › ${s.type}: ${out.summary}`);
+        report(out.applied.map((a) => ({ ...a, change: a.change.slice(0, 240) })), out.summary);
       } catch (e) {
         issues.push({ level: "warning", path: `pages.${page.slug}.${id}`, message: `Could not apply feedback to this section: ${(e as Error).message.slice(0, 160)}` });
+        failAll("the AI couldn't produce a valid version of this section. The team will look at it.");
       }
     };
     for (let i = 0; i < jobs.length; i += 4) await Promise.all(jobs.slice(i, i + 4).map(reviseOne));
@@ -445,7 +494,9 @@ Allowed variants: ${SECTION_VARIANTS[s.type].join(", ")}. Client photos you may 
     try {
       next.tokens = await reviseTokens(ai, next.tokens, tokenNotes);
       summary.push("Site colors / fonts updated");
+      for (const id of tokenNoteIds) if (!outcomes[id]?.done) setOutcome(id, { done: true, change: "Updated the site's colours / fonts." });
     } catch (e) {
+      for (const id of tokenNoteIds) if (!outcomes[id]) setOutcome(id, { done: false, change: "Not changed: the colours / fonts couldn't be updated. The team will look at it." });
       issues.push({ level: "warning", path: "tokens", message: `Could not update colors/fonts: ${(e as Error).message.slice(0, 160)}` });
     }
   }
@@ -453,9 +504,13 @@ Allowed variants: ${SECTION_VARIANTS[s.type].join(", ")}. Client photos you may 
   const res = validateSpec(next);
   if (!res.ok || !res.spec) {
     issues.push(...res.issues, { level: "warning", path: "", message: "Revision produced an invalid spec; kept the previous version" });
-    return { spec, issues, usage: ai.usage, summary };
+    // Nothing was kept: every comment stays open.
+    const none = Object.fromEntries(notes.map((n) => [n.id!, { done: false, change: "Not changed: the revision couldn't be saved. The team will look at it." }]));
+    return { spec, issues, usage: ai.usage, summary, outcomes: none };
   }
-  return { spec: res.spec, issues: [...issues, ...res.issues], usage: ai.usage, summary };
+  // Notes the AI never reached (e.g. a page that no longer exists) stay open.
+  for (const n of notes) if (!outcomes[n.id!]) setOutcome(n.id, { done: false, change: "Not changed: couldn't find this spot in the current design." });
+  return { spec: res.spec, issues: [...issues, ...res.issues], usage: ai.usage, summary, outcomes };
 }
 
 /**

@@ -123,13 +123,13 @@ export async function createDesignVersion(input: CreateDesignInput): Promise<Cre
       // Reviewer's attached images go to the AI with their comment (up to 3 per comment, ≤4 MB each).
       const notes = await Promise.all(
         open.map(async (c) => {
-          const images: { data: Uint8Array; mediaType: string }[] = [];
+          const images: { data: Uint8Array; mediaType: string; label: string }[] = [];
           // The worker's screenshot of the pinned spot comes first: the AI sees exactly where.
           if (c.screenshot) {
             const shot = await db.query.assets.findFirst({ where: and(eq(assets.id, c.screenshot.assetId), eq(assets.projectId, project.id)) });
             if (shot) {
               try {
-                images.push({ data: await getObjectBytes(shot.storageKey), mediaType: shot.mime });
+                images.push({ data: await getObjectBytes(shot.storageKey), mediaType: shot.mime, label: "screenshot of the pinned spot" });
               } catch {
                 /* no screenshot: text only */
               }
@@ -140,7 +140,7 @@ export async function createDesignVersion(input: CreateDesignInput): Promise<Cre
             const rows = await db.query.assets.findMany({ where: and(eq(assets.projectId, project.id), inArray(assets.id, imgs.map((a) => a.assetId))) });
             for (const r of rows) {
               try {
-                images.push({ data: await getObjectBytes(r.storageKey), mediaType: r.mime });
+                images.push({ data: await getObjectBytes(r.storageKey), mediaType: r.mime, label: `reference image the reviewer attached (${r.fileName})` });
               } catch {
                 /* a missing file just means the AI sees the text only */
               }
@@ -153,6 +153,7 @@ export async function createDesignVersion(input: CreateDesignInput): Promise<Cre
             (c.attachments ?? []).some((a) => a.mime === "application/pdf") ? "A PDF was attached for the design team (not readable here)." : "",
           ].filter(Boolean);
           return {
+            id: c.id,
             pageSlug: c.pageSlug,
             sectionId: c.sectionId,
             note: `${c.priority !== "none" ? `[${c.priority.toUpperCase()} priority] ` : ""}${c.body}\n(${extras.join(" ")})`,
@@ -164,10 +165,18 @@ export async function createDesignVersion(input: CreateDesignInput): Promise<Cre
       spec = res.spec;
       issues = [...res.issues, ...res.summary.map((s) => ({ level: "warning" as const, path: "revision", message: s }))];
       usage = toUsage(res.usage, "revision");
-      await db
-        .update(designComments)
-        .set({ resolvedAt: new Date(), resolvedInDesignId: row.id })
-        .where(and(eq(designComments.designId, prev.id), isNull(designComments.resolvedAt), isNull(designComments.deletedAt)));
+      // Per comment: resolved only if the AI actually applied it (with its one-line summary).
+      // Comments it couldn't apply stay open and move to the new version, with the reason, so the
+      // client still sees (and can change) them.
+      const at = new Date();
+      for (const c of open) {
+        const o = res.outcomes[c.id] ?? { done: false, change: "Not changed: the AI didn't get to this comment." };
+        const aiOutcome = { done: o.done, change: o.change, designId: row.id, at: at.toISOString() };
+        await db
+          .update(designComments)
+          .set(o.done ? { resolvedAt: at, resolvedInDesignId: row.id, aiOutcome } : { designId: row.id, round: project.revisionRound, aiOutcome })
+          .where(eq(designComments.id, c.id));
+      }
     } else if (useAi && process.env.DESIGN_ENGINE !== "v1") {
       // Design Engine v2: Gemini designs the layouts (docs/08). History keeps clients' sites different.
       const res = await generateDesignV2(brief, {

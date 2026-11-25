@@ -396,6 +396,15 @@ export interface CommentScreenshot {
   takenAt: string;
 }
 
+export interface CommentAiOutcome {
+  done: boolean;
+  /** One short sentence for the client: what changed, or why it wasn't changed. */
+  change: string;
+  /** The design version this outcome belongs to (the AI revision). */
+  designId: string;
+  at: string;
+}
+
 export const commentPriorityEnum = pgEnum("comment_priority", ["none", "low", "medium", "high"]);
 
 export const designComments = pgTable(
@@ -430,6 +439,8 @@ export const designComments = pgTable(
     drawing: jsonb("drawing").$type<CommentDrawing>(),
     /** Screenshot of the spot (pin + drawing marked), taken by the worker right after the comment. */
     screenshot: jsonb("screenshot").$type<CommentScreenshot>(),
+    /** What the AI did with this comment in the last revision (per-pin summary, or why not). */
+    aiOutcome: jsonb("ai_outcome").$type<CommentAiOutcome>(),
     editedAt: timestamp("edited_at", { withTimezone: true }),
     /** Soft delete: hidden everywhere, kept for History (and Undo). */
     deletedAt: timestamp("deleted_at", { withTimezone: true }),

@@ -12,6 +12,7 @@ import type { AiUsage, CommentAttachment, CommentDrawing, DesignIssue } from "@a
 import { Badge, Button, StatusBadge, Textarea } from "@/components/ui";
 import { cn, timeAgo } from "@/lib/utils";
 import type { CommentOp } from "@/lib/comment-ops";
+import type { AppliedChange } from "@/lib/preview-data";
 import { guestAddComment, guestApproveDesign, guestApprovePage, guestChangeComment, guestRequestChanges, startGuestReview } from "../../r/actions";
 import { addComment, approveAndBuild, approveDesign, approvePage, changeComment, grantExtraRound, requestDesignChanges, resolveComment, staffDesignAction } from "../actions";
 import { createReviewLink, revokeReviewLink } from "../link-actions";
@@ -33,6 +34,8 @@ export interface PreviewComment {
   screenshot: { assetId: string; width: number; height: number; pin: { x: number; y: number } | null } | null;
   /** The viewer may edit / move / delete it (their own, or Admin; current round only). */
   canChange: boolean;
+  /** Set when the last AI revision couldn't apply this comment (it stayed open): the reason. */
+  aiOutcome: { done: boolean; change: string } | null;
 }
 
 interface Props {
@@ -51,6 +54,8 @@ interface Props {
   } | null;
   versions: { id: string; version: number; status: string; source: string; createdAt: string; error: string | null }[];
   comments: PreviewComment[];
+  /** Comments the AI applied to make this version, with its one-line summary for each. */
+  appliedChanges?: AppliedChange[];
   approvedPages: string[];
   /** Guest on a public review link (/r/<token>): acts as the client, no login. */
   /** name is null until the guest says who they are (asked on their first comment or approval). */
@@ -485,7 +490,7 @@ const SOURCE_LABEL: Record<string, string> = {
   agent_edit: "Agent edit",
 };
 
-export function PreviewShell({ project, viewer, design, versions, comments, approvedPages, guest, approvalRequired = true, reviewLink }: Props) {
+export function PreviewShell({ project, viewer, design, versions, comments, appliedChanges = [], approvedPages, guest, approvalRequired = true, reviewLink }: Props) {
   const router = useRouter();
   const staff = !guest && isStaff(viewer.role);
   const api = useMemo(() => reviewApi(guest), [guest]);
@@ -947,6 +952,45 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
           <div className="min-h-0 flex-1 overflow-y-auto p-4">
             {tab === "comments" && (
               <div className="space-y-3">
+                {appliedChanges.length > 0 && (
+                  <details open className="rounded-lg border border-success/30 bg-success/5 p-3 text-sm">
+                    <summary className="flex cursor-pointer list-none items-center gap-2 font-medium">
+                      <CheckCircle2 size={15} className="text-success" />
+                      What changed from your last comments ({appliedChanges.length})
+                    </summary>
+                    <ul className="mt-2 space-y-2.5">
+                      {appliedChanges.map((a) => (
+                        <li key={a.id} className="rounded-md bg-surface p-2.5">
+                          <p className="flex gap-1.5 font-medium text-foreground">
+                            <Check size={14} className="mt-0.5 shrink-0 text-success" /> {a.change}
+                          </p>
+                          <p className="mt-1 text-xs text-muted">
+                            “{a.body.length > 140 ? `${a.body.slice(0, 140)}…` : a.body}” — {a.author}
+                            {a.device ? ` · ${DEVICE_LABELS[deviceForViewport(a.device)]}` : ""}
+                          </p>
+                          {a.screenshot && (
+                            <button
+                              type="button"
+                              title="Before: where this comment was (click to enlarge)"
+                              onClick={() => setLightbox({ url: assetUrl(a.screenshot!.assetId), alt: "Before" })}
+                              className="relative mt-1.5 block w-full cursor-zoom-in overflow-hidden rounded border border-border"
+                            >
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={assetUrl(a.screenshot.assetId)}
+                                alt="Before"
+                                className="h-20 w-full object-cover"
+                                style={{ objectPosition: a.screenshot.pin ? `${(a.screenshot.pin.x / a.screenshot.width) * 100}% ${(a.screenshot.pin.y / a.screenshot.height) * 100}%` : "center" }}
+                                loading="lazy"
+                              />
+                              <span className="absolute bottom-1 left-1 rounded bg-black/60 px-1.5 py-0.5 text-[10px] text-white">Before</span>
+                            </button>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
                 {pageComments.length === 0 && !pending && (canComment ? <HowToComment guest={Boolean(guest)} /> : <p className="text-sm text-muted">No comments on this page.</p>)}
                 {pageComments.map((c) => (
                   <div
@@ -1032,6 +1076,14 @@ export function PreviewShell({ project, viewer, design, versions, comments, appr
                           </span>
                         )}
                       </div>
+                    )}
+                    {c.aiOutcome && !c.aiOutcome.done && (
+                      <p className="mt-2 flex gap-1.5 rounded-md border border-warning/30 bg-warning/10 px-2 py-1.5 text-xs text-foreground">
+                        <AlertTriangle size={13} className="mt-0.5 shrink-0 text-warning" />
+                        <span>
+                          <strong className="font-medium">Not changed yet</strong> — {c.aiOutcome.change.replace(/^Not changed:\s*/i, "")} This comment is still open.
+                        </span>
+                      </p>
                     )}
                     {c.attachments.length > 0 && (
                       <div className="mt-2 flex flex-wrap gap-1.5">
