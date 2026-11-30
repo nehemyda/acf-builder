@@ -1,0 +1,1 @@
+ALTER TABLE "site_environments" ADD COLUMN "unlocked_until" timestamp with time zone;

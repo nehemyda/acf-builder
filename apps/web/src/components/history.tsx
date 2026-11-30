@@ -49,6 +49,10 @@ export function describeAudit(action: string, after: unknown, meta: unknown): st
   if (action === "design.content_updated") return "Content changes applied to the design";
   if (action === "form.edited_by_staff") return "Content edited by staff";
   if (action === "site.wp_admin_login") return "Logged in to wp-admin (one-click)";
+  if (action === "site.live_unlocked") return `Live wp-admin unlocked for ${(meta as { minutes?: number } | null)?.minutes ?? 30} min`;
+  if (action === "site.live_locked") return "Live wp-admin locked again";
+  if (action === "site.plugins_updated") return "Plugins updated on staging";
+  if (action === "site.plugins_update_failed") return "Plugin update failed (staging restored)";
   if (action === "snapshot.created") return "Manual snapshot taken";
   if (action === "snapshot.restored") return "Snapshot restored";
   if (action === "site.launched") return "Site launched (live)";

@@ -5,6 +5,11 @@ import { SiteControls } from "./site-controls";
 
 const SITE_STATES: ProjectStatus[] = ["provisioning", "building", "build_failed", "qa", "qa_failed", "ready_for_launch", "launching", "live"];
 
+/** The live unlock time if it hasn't passed yet. */
+function stillUnlocked(until: Date | null): string | null {
+  return until && until.getTime() > Date.now() ? until.toISOString() : null;
+}
+
 /** WordPress site status (staging + live), credentials, deployments and snapshots (admin project page). */
 export async function SiteCard({ project, role }: { project: { id: string; status: ProjectStatus }; role: Role }) {
   const site = await db.query.sites.findFirst({ where: eq(sites.projectId, project.id) });
@@ -32,6 +37,13 @@ export async function SiteCard({ project, role }: { project: { id: string; statu
   const placeholders = qa?.checks.filter((c) => c.category === "content").reduce((n, c) => n + (c.value ?? 0), 0) ?? 0;
   void sql;
   const progress = await loadBuildProgress(project.id, project.status);
+  // Plugins updated on staging after the last publish → live is behind even with the same design.
+  const lastOf = (action: string) =>
+    db.query.auditLogs.findFirst({ where: and(eq(auditLogs.entityId, project.id), eq(auditLogs.action, action)), orderBy: desc(auditLogs.createdAt) });
+  const [pluginsAt, publishedAt] = live ? await Promise.all([lastOf("site.plugins_updated"), lastOf("site.published")]) : [undefined, undefined];
+  const pluginsPending = Boolean(
+    pluginsAt && ((pluginsAt.after as { changes?: string[] } | null)?.changes?.length ?? 0) > 0 && (!publishedAt || pluginsAt.createdAt > publishedAt.createdAt),
+  );
 
   return (
     <SiteControls
@@ -55,7 +67,18 @@ export async function SiteCard({ project, role }: { project: { id: string; statu
             }
           : null
       }
-      live={live ? { url: live.url, currentStep: live.currentStep, lastBuiltAt: live.lastBuiltAt?.toISOString() ?? null, sameAsStaging: live.designId === env?.designId } : null}
+      live={
+        live
+          ? {
+              url: live.url,
+              currentStep: live.currentStep,
+              lastBuiltAt: live.lastBuiltAt?.toISOString() ?? null,
+              sameAsStaging: live.designId === env?.designId && !pluginsPending,
+              pluginsPending,
+              unlockedUntil: stillUnlocked(live.unlockedUntil),
+            }
+          : null
+      }
       deployments={deps.map((d) => ({ id: d.id, status: d.status, trigger: d.trigger, error: d.error, toCommit: d.toCommit, createdAt: d.createdAt.toISOString() }))}
       snapshots={snaps.map((s) => ({
         id: s.id,

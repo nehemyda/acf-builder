@@ -28,6 +28,7 @@ import {
 import { decryptSecret, encryptSecret, generatePassword } from "@acfb/shared/secret";
 import { ensureBucket, getObjectBytes } from "../storage";
 import { docker, run, sleep, wp } from "./exec";
+import { installGuards, relockLive } from "./guard";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
 const DATA = path.join(ROOT, "data");
@@ -214,20 +215,23 @@ export async function provisionEnvironment({ envId }: { envId: string }) {
 
 const PLUGIN_DIR = path.join(DATA, "wp-plugins");
 
-async function ensurePluginBundle(): Promise<string[]> {
+const BUNDLE = ["advanced-custom-fields-pro", "seo-by-rank-math", "safe-svg"];
+
+/** The platform plugin stack in data/wp-plugins (Composer). `force` fetches the newest versions. */
+async function ensurePluginBundle(force = false): Promise<string[]> {
   const key = process.env.ACF_PRO_KEY;
   if (!key) throw new Error("ACF Pro is required: add ACF_PRO_KEY to .env (then restart the worker) and retry the build.");
   mkdirSync(PLUGIN_DIR, { recursive: true });
   const src = readFileSync(path.join(ROOT, "wordpress/composer.json"), "utf8");
   const hash = createHash("sha256").update(src).digest("hex");
   const stamp = path.join(PLUGIN_DIR, ".installed");
-  if (!(existsSync(stamp) && readFileSync(stamp, "utf8") === hash && existsSync(path.join(PLUGIN_DIR, "plugins/advanced-custom-fields-pro")))) {
+  if (force || !(existsSync(stamp) && readFileSync(stamp, "utf8") === hash && existsSync(path.join(PLUGIN_DIR, "plugins/advanced-custom-fields-pro")))) {
     writeFileSync(path.join(PLUGIN_DIR, "composer.json"), src);
     const auth = JSON.stringify({ "http-basic": { "connect.advancedcustomfields.com": { username: key, password: `http://${BASE_DOMAIN}` } } });
     await run("composer", ["update", "--no-interaction", "--no-dev", "--no-progress", "--prefer-dist"], { cwd: PLUGIN_DIR, env: { COMPOSER_AUTH: auth }, timeoutMs: 600_000, secrets: [key] });
     writeFileSync(stamp, hash);
   }
-  return ["advanced-custom-fields-pro", "seo-by-rank-math", "safe-svg"];
+  return BUNDLE;
 }
 
 export async function installPlugins({ envId }: { envId: string }) {
@@ -248,6 +252,8 @@ export async function installPlugins({ envId }: { envId: string }) {
   await wp(env.containerName, ["option", "update", "rank_math_wizard_completed", "1"]).catch(() => undefined);
   // Without this Rank Math prints no SEO tags at all (found by QA: "missing meta description").
   await wp(env.containerName, ["option", "update", "rank_math_registration_skip", "1"]).catch(() => undefined);
+  // One-click login + lock (live read-only, no automatic updates).
+  await installGuards(env.containerName, env.name);
   await setStep(envId, null, "plugins");
 }
 
@@ -475,6 +481,9 @@ export async function restoreSnapshot({ snapshotId }: { snapshotId: string }): P
     await docker(["cp", path.join(root, "wp-content"), `${env.containerName}:/var/www/html/wp-content`]);
     await chownWpContent(env.containerName);
     await wp(env.containerName, ["cache", "flush"]).catch(() => undefined);
+    // Older snapshots may predate the guards; live always comes back locked.
+    if (env.name === "live") await relockLive(env);
+    else await installGuards(env.containerName, env.name);
 
     // WordPress is back to the snapshot: so is the WP-edit baseline (null for older snapshots).
     await db.update(siteEnvironments).set({ themeCommit: snap.themeCommit, designId: snap.designId, wpBaseline: snap.wpBaseline ?? null }).where(eq(siteEnvironments.id, env.id));
@@ -577,6 +586,9 @@ export async function promoteToLive({ projectId }: { projectId: string }): Promi
       "eval",
       "WP_Session_Tokens::destroy_all_for_all_users(); global $wpdb; $wpdb->query(\"DELETE FROM {$wpdb->options} WHERE option_name LIKE '\\\\_transient\\\\_%acfb\\\\_login\\\\_%'\");",
     ]);
+    // The copied wp-content has staging's mu-plugins and the database may carry an unlock: lock live again.
+    await setStep(live.id, "Locking live wp-admin");
+    await relockLive(live);
     await wp(live.containerName, ["option", "update", "blog_public", "1"]);
     await wp(live.containerName, ["rewrite", "flush", "--hard"]);
     await wp(live.containerName, ["cache", "flush"]).catch(() => undefined);
@@ -602,4 +614,49 @@ export async function siteEnvIds({ projectId }: { projectId: string }): Promise<
   if (!site) throw new Error("No site");
   const all = await db.query.siteEnvironments.findMany({ where: eq(siteEnvironments.siteId, site.id) });
   return { stagingId: all.find((e) => e.name === "staging")!.id, liveId: all.find((e) => e.name === "live")?.id ?? null };
+}
+
+/* ---------------- Plugin updates (staging only) ---------------- */
+
+type PluginRow = { name: string; version: string; status: string; update?: string };
+
+async function pluginList(container: string): Promise<PluginRow[]> {
+  const { stdout } = await wp(container, ["plugin", "list", "--format=json", "--fields=name,version,status,update"]);
+  return JSON.parse(stdout || "[]") as PluginRow[];
+}
+
+/**
+ * Updates the plugins on staging (live is locked and never updates by itself): the platform stack
+ * from Composer (newest versions, also used by later builds) and any other plugin from wordpress.org.
+ * The workflow snapshots staging first, checks the site after and restores it if it broke.
+ */
+export async function updateStagingPlugins({ projectId }: { projectId: string }): Promise<{ changes: string[]; warnings: string[] }> {
+  const site = await db.query.sites.findFirst({ where: eq(sites.projectId, projectId) });
+  const staging = site ? await db.query.siteEnvironments.findFirst({ where: and(eq(siteEnvironments.siteId, site.id), eq(siteEnvironments.name, "staging")) }) : undefined;
+  if (!staging) throw new Error("No staging site");
+  await setStep(staging.id, "Updating plugins");
+  const before = await pluginList(staging.containerName);
+  const warnings: string[] = [];
+
+  const bundle = await ensurePluginBundle(true);
+  for (const p of bundle) {
+    await docker(["exec", "-u", "root", staging.containerName, "rm", "-rf", `/var/www/html/wp-content/plugins/${p}`]);
+    await docker(["cp", path.join(PLUGIN_DIR, "plugins", p), `${staging.containerName}:/var/www/html/wp-content/plugins/${p}`]);
+  }
+  await chownWpContent(staging.containerName, "wp-content/plugins");
+  const others = before.filter((p) => !bundle.includes(p.name) && p.status !== "must-use" && p.status !== "dropin" && p.update === "available").map((p) => p.name);
+  if (others.length) {
+    await wp(staging.containerName, ["plugin", "update", ...others]).catch((e: Error) => warnings.push(`Some plugins could not be updated: ${e.message.slice(0, 200)}`));
+  }
+  await wp(staging.containerName, ["core", "update-db"]).catch(() => undefined);
+  await installGuards(staging.containerName, "staging");
+  await wp(staging.containerName, ["cache", "flush"]).catch(() => undefined);
+
+  const after = await pluginList(staging.containerName);
+  const changes = after
+    .map((a) => ({ a, b: before.find((b) => b.name === a.name) }))
+    .filter(({ a, b }) => b && b.version !== a.version)
+    .map(({ a, b }) => `${a.name} ${b!.version} → ${a.version}`);
+  await setStep(staging.id, null);
+  return { changes, warnings };
 }

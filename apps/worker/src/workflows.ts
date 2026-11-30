@@ -393,6 +393,41 @@ export async function wpLoginWorkflow(input: { projectId: string; envName: "stag
   return login.prepareWpLogin(input);
 }
 
+/** Admin unlock (minutes > 0) or lock (0) of the live wp-admin. */
+export async function liveLockWorkflow(input: { projectId: string; minutes: number; actorId: string | null }): Promise<{ unlockedUntil: string | null }> {
+  return login.setLiveLock(input);
+}
+
+/** Puts the login + lock mu-plugins on every environment (sites built before the lock existed). */
+export async function siteGuardsWorkflow({ projectId }: { projectId: string }): Promise<{ envs: string[] }> {
+  return login.ensureSiteGuards({ projectId });
+}
+
+export type PluginUpdateResult = { ok: true; changes: string[]; warnings: string[]; qa: QaResult } | { ok: false; error: string };
+
+/**
+ * "Update plugins" on staging (live never updates by itself): snapshot → update → check the site
+ * (restore the snapshot if it broke) → QA. Publish afterwards puts the new versions live.
+ */
+export async function updatePluginsWorkflow({ projectId, actorId }: { projectId: string; actorId: string | null }): Promise<PluginUpdateResult> {
+  const { stagingId } = await site.siteEnvIds({ projectId });
+  const { snapshotId } = await site.takeSnapshot({ envId: stagingId, reason: "manual", actorId, note: "Before plugin update", keepBusy: true });
+  let r: { changes: string[]; warnings: string[] };
+  try {
+    r = await site.updateStagingPlugins({ projectId });
+    await site.smokeCheck({ envId: stagingId });
+  } catch (e) {
+    const error = errText(e);
+    await site.restoreSnapshot({ snapshotId }).catch(() => undefined);
+    await site.clearStep({ projectId }).catch(() => undefined);
+    await site.auditSite({ projectId, action: "site.plugins_update_failed", actorId, after: { error } });
+    return { ok: false, error: `${error} (staging was restored to how it was)` };
+  }
+  await site.auditSite({ projectId, action: "site.plugins_updated", actorId, after: r });
+  const qaRes = await wf.executeChild(qaWorkflow, { args: [{ projectId, actorId }], workflowId: `qa-${projectId}-${wf.uuid4()}` });
+  return { ok: true, ...r, qa: qaRes };
+}
+
 /* ---------------- AI edit agent (Phase 4) ---------------- */
 
 const agent = wf.proxyActivities<typeof activities>({

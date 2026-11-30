@@ -2,9 +2,9 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Camera, CheckCircle2, ChevronRight, LogIn, Copy, ExternalLink, Eye, Globe, History, Loader2, RefreshCw, Rocket, RotateCcw, Send, XCircle } from "lucide-react";
+import { Camera, CheckCircle2, ChevronRight, Lock, LockOpen, LogIn, Copy, ExternalLink, Eye, Globe, History, Loader2, Plug, RefreshCw, Rocket, RotateCcw, Send, XCircle } from "lucide-react";
 import type { ProjectStatus } from "@acfb/shared";
-import { publishToLive, pullWordPressEdits, wpAdminLoginLink, restoreSiteSnapshot, revealWpPassword, takeManualSnapshot } from "@/app/admin/site-actions";
+import { publishToLive, pullWordPressEdits, setLiveLock, updateStagingPlugins, wpAdminLoginLink, restoreSiteSnapshot, revealWpPassword, takeManualSnapshot } from "@/app/admin/site-actions";
 import { staffTransition } from "@/app/admin/actions";
 import { Badge, Button, Card } from "@/components/ui";
 import { BuildProgress } from "@/components/build-progress";
@@ -17,7 +17,7 @@ interface Props {
   admin: boolean;
   failure: string | null;
   placeholders: number;
-  live: { url: string; currentStep: string | null; lastBuiltAt: string | null; sameAsStaging: boolean } | null;
+  live: { url: string; currentStep: string | null; lastBuiltAt: string | null; sameAsStaging: boolean; pluginsPending: boolean; unlockedUntil: string | null } | null;
   site: { slug: string; status: string; wpAdminUser: string; repo: string } | null;
   env: { url: string; currentStep: string | null; steps: string[]; themeCommit: string | null; wpVersion: string | null; phpVersion: string | null; lastBuiltAt: string | null } | null;
   deployments: { id: string; status: string; trigger: string; error: string | null; toCommit: string | null; createdAt: string }[];
@@ -58,6 +58,8 @@ export function SiteControls({ projectId, status, admin, failure, placeholders, 
   const [confirmLaunch, setConfirmLaunch] = useState(false);
   const [confirmPublish, setConfirmPublish] = useState(false);
   const [allSnaps, setAllSnaps] = useState(false);
+  const [confirmUnlock, setConfirmUnlock] = useState(false);
+  const [confirmPlugins, setConfirmPlugins] = useState(false);
   const working = status === "provisioning" || status === "building" || status === "launching" || Boolean(env?.currentStep) || Boolean(live?.currentStep);
 
   useEffect(() => {
@@ -172,7 +174,47 @@ export function SiteControls({ projectId, status, admin, failure, placeholders, 
               tone="success"
               url={live.url}
               built={live.lastBuiltAt}
-              login={admin ? <WpLoginButton projectId={projectId} envName="live" onError={setError} /> : null}
+              login={admin ? <WpLoginButton projectId={projectId} envName="live" onError={setError} label={live.unlockedUntil ? "Log in to wp-admin" : "Log in (view only)"} /> : null}
+              extra={
+                live.unlockedUntil ? (
+                  <div className="flex items-center justify-between gap-2 rounded-md bg-warning/10 px-2 py-1.5 text-xs text-warning">
+                    <span className="flex items-center gap-1">
+                      <LockOpen size={12} /> Unlocked until{" "}
+                      <time suppressHydrationWarning>{new Date(live.unlockedUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time>
+                    </span>
+                    {admin && (
+                      <button className="cursor-pointer font-medium hover:underline disabled:opacity-50" disabled={busy} onClick={() => run(() => setLiveLock(projectId, 0))}>
+                        Lock now
+                      </button>
+                    )}
+                  </div>
+                ) : confirmUnlock ? (
+                  <div className="space-y-2 rounded-md border border-warning/30 bg-warning/5 p-2 text-xs">
+                    <p className="text-muted">
+                      For emergencies only. Text and photo edits made on live are merged back into the design; plugin or settings changes there are replaced by staging at the next publish. It locks again by itself.
+                    </p>
+                    <div className="flex gap-2">
+                      <Button size="sm" variant="secondary" disabled={busy || working} onClick={() => run(() => setLiveLock(projectId, 30), () => setConfirmUnlock(false))}>
+                        <LockOpen size={14} /> Unlock 30 min
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => setConfirmUnlock(false)}>
+                        Cancel
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-2 text-xs text-muted">
+                    <span className="flex items-center gap-1" title="Edit on staging (or with the AI chat), then publish">
+                      <Lock size={12} /> wp-admin is read-only
+                    </span>
+                    {admin && (
+                      <button className="cursor-pointer hover:text-foreground hover:underline" onClick={() => setConfirmUnlock(true)}>
+                        Unlock…
+                      </button>
+                    )}
+                  </div>
+                )
+              }
             />
           )}
           {site && env && (
@@ -182,6 +224,29 @@ export function SiteControls({ projectId, status, admin, failure, placeholders, 
               url={env.url}
               built={env.lastBuiltAt}
               login={admin ? <WpLoginButton projectId={projectId} envName="staging" onError={setError} /> : null}
+              extra={
+                admin && ["qa_failed", "ready_for_launch", "live"].includes(status) ? (
+                  confirmPlugins ? (
+                    <div className="space-y-2 rounded-md border border-border bg-background p-2 text-xs">
+                      <p className="text-muted">
+                        Backs up staging, updates ACF Pro, Rank Math, Safe SVG and any other plugins, checks the site (restores it if it breaks) and runs QA.{live ? " Then publish to put them live." : ""}
+                      </p>
+                      <div className="flex gap-2">
+                        <Button size="sm" disabled={busy || working} onClick={() => run(() => updateStagingPlugins(projectId), () => setConfirmPlugins(false))}>
+                          <Plug size={14} /> Update plugins
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => setConfirmPlugins(false)}>
+                          Cancel
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button className="inline-flex cursor-pointer items-center gap-1 text-xs text-muted hover:text-foreground hover:underline disabled:opacity-50" disabled={working} onClick={() => setConfirmPlugins(true)}>
+                      <Plug size={12} /> Update plugins…
+                    </button>
+                  )
+                ) : null
+              }
             />
           )}
           {admin && live && status === "live" && (
@@ -204,7 +269,7 @@ export function SiteControls({ projectId, status, admin, failure, placeholders, 
                 </Button>
               )}
               <p className={cn("text-xs", live.sameAsStaging ? "text-muted" : "text-warning")}>
-                {live.sameAsStaging ? "Live is up to date with staging." : "Staging has changes that are not live yet."}
+                {live.sameAsStaging ? "Live is up to date with staging." : live.pluginsPending ? "Staging has plugin updates that are not live yet." : "Staging has changes that are not live yet."}
               </p>
             </div>
           )}
@@ -329,7 +394,7 @@ export function SiteControls({ projectId, status, admin, failure, placeholders, 
 }
 
 /** One environment (live / staging): name, address on one line, open + wp-admin login. */
-function EnvRow({ label, tone, url, built, login }: { label: string; tone: "success" | "neutral"; url: string; built: string | null; login: React.ReactNode }) {
+function EnvRow({ label, tone, url, built, login, extra }: { label: string; tone: "success" | "neutral"; url: string; built: string | null; login: React.ReactNode; extra?: React.ReactNode }) {
   const host = url.replace(/^https?:\/\//, "");
   return (
     <div className="space-y-1.5 p-3 text-sm">
@@ -343,12 +408,13 @@ function EnvRow({ label, tone, url, built, login }: { label: string; tone: "succ
         <span className="truncate">{host}</span> <ExternalLink size={11} className="shrink-0" />
       </a>
       {login && <div className="text-xs">{login}</div>}
+      {extra}
     </div>
   );
 }
 
 /** One-click wp-admin login: a one-time link (60 s), opened in a new tab. */
-function WpLoginButton({ projectId, envName, onError, className }: { projectId: string; envName: "staging" | "live"; onError: (e: string | null) => void; className?: string }) {
+function WpLoginButton({ projectId, envName, onError, className, label = "Log in to wp-admin" }: { projectId: string; envName: "staging" | "live"; onError: (e: string | null) => void; className?: string; label?: string }) {
   const [pending, setPending] = useState(false);
   return (
     <button
@@ -375,7 +441,7 @@ function WpLoginButton({ projectId, envName, onError, className }: { projectId: 
         }
       }}
     >
-      {pending ? <Loader2 size={12} className="animate-spin" /> : <LogIn size={12} />} {pending ? "Logging in…" : "Log in to wp-admin"}
+      {pending ? <Loader2 size={12} className="animate-spin" /> : <LogIn size={12} />} {pending ? "Logging in…" : label}
     </button>
   );
 }

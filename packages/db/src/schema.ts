@@ -533,6 +533,8 @@ export const siteEnvironments = pgTable(
     wpVersion: text("wp_version"),
     phpVersion: text("php_version"),
     lastBuiltAt: timestamp("last_built_at", { withTimezone: true }),
+    /** Live only: wp-admin is read-only except until this time (Admin unlock from the dashboard). */
+    unlockedUntil: timestamp("unlocked_until", { withTimezone: true }),
     ...timestamps,
   },
   (t) => [uniqueIndex("site_env_site_name_uq").on(t.siteId, t.name)],

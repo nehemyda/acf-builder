@@ -110,6 +110,37 @@ export async function publishToLive(projectId: string): Promise<Result> {
   }
 }
 
+/** Unlock the live wp-admin for a while (minutes 15–120) or lock it again (0). Admins only, audited by the worker. */
+export async function setLiveLock(projectId: string, minutes: number): Promise<Result<{ unlockedUntil: string | null }>> {
+  try {
+    const { u, p, site } = await siteFor(projectId);
+    const m = z.number().int().min(0).max(120).parse(minutes);
+    const live = await db.query.siteEnvironments.findFirst({ where: and(eq(siteEnvironments.siteId, site.id), eq(siteEnvironments.name, "live")) });
+    if (!live) return { ok: false, error: "The site has no live version yet." };
+    if (m > 0 && live.currentStep) return { ok: false, error: "Live is busy (publishing?). Try again in a moment." };
+    const r = await executeWorkflow<{ unlockedUntil: string | null }>("liveLockWorkflow", `livelock-${live.id}-${randomUUID()}`, { projectId: p.id, minutes: m, actorId: u.id });
+    revalidatePath(`/admin/projects/${p.id}`);
+    return { ok: true, unlockedUntil: r.unlockedUntil };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message.replace(/^.*?Error: /, "").slice(0, 300) };
+  }
+}
+
+/** Update the plugins on staging (backup first, checked, then QA). Publish afterwards to put them live. */
+export async function updateStagingPlugins(projectId: string): Promise<Result> {
+  try {
+    const { u, p, env, site } = await siteFor(projectId);
+    const live = await db.query.siteEnvironments.findFirst({ where: and(eq(siteEnvironments.siteId, site.id), eq(siteEnvironments.name, "live")) });
+    if (env.currentStep || live?.currentStep) return { ok: false, error: "The site is busy. Try again in a moment." };
+    if (!["qa_failed", "ready_for_launch", "live"].includes(p.status)) return { ok: false, error: "Wait until the site is built and checked." };
+    await startWorkflow("updatePluginsWorkflow", `plugins-${env.id}-${randomUUID()}`, { projectId: p.id, actorId: u.id });
+    revalidatePath(`/admin/projects/${p.id}`);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+}
+
 /**
  * Merges edits made in WP admin (staging and live) into the design now, so the preview and the
  * dashboard show them. This also runs automatically before every AI edit, rebuild and publish.
