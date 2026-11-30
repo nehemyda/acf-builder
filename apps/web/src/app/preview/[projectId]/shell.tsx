@@ -7,7 +7,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle, Camera, Check, ChevronRight, PanelRightClose, PanelRightOpen, CheckCircle2, ChevronLeft, Circle, Copy, Eraser, FileText, Flag, Hammer, Highlighter, Link2, Loader2, Monitor, MessageSquarePlus, Paperclip, Pencil, PenLine, RefreshCw, Send, Smile, Trash2, Undo, X,
-  Smartphone, Sparkles, Tablet, Undo2, UserRound, Wand2,
+  Ellipsis, History, Smartphone, Sparkles, Tablet, Undo2, UserRound, Wand2,
 } from "lucide-react";
 import { DEVICE_LABELS, deviceForViewport, isAdmin, isStaff, STATUS_LABELS, type Device, type ProjectStatus, type Role } from "@acfb/shared";
 import type { AiUsage, CommentAttachment, CommentDrawing, DesignIssue } from "@acfb/db/schema";
@@ -626,6 +626,20 @@ export function PreviewShell({ project, viewer, design, versions, comments, appl
   const [tab, setTab] = useState<"comments" | "review" | "notes" | "versions">("comments");
   // Wider sidebar on demand (comments with screenshots read better wide).
   const [wide, setWide] = useState(false);
+  const [menu, setMenu] = useState(false); // ⋯ menu next to the tabs (Versions, sidebar width)
+  const menuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!menu) return;
+    const close = (e: MouseEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !menuRef.current?.contains(e.target as Node)) setMenu(false);
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", close);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", close);
+    };
+  }, [menu]);
   const [error, setError] = useState<string | null>(null);
   const [busy, start] = useTransition();
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -1004,24 +1018,64 @@ export function PreviewShell({ project, viewer, design, versions, comments, appl
           )}
 
           <div className="flex items-center border-b border-border text-sm">
-            {(["comments", "review", ...(staff ? (["notes", "versions"] as const) : [])] as const).map((t) => (
+            {(["comments", "review", ...(staff ? (["notes"] as const) : [])] as const).map((t) => (
               <button
                 key={t}
                 onClick={() => setTab(t)}
-                className={cn("flex-1 cursor-pointer py-2 capitalize", tab === t ? "border-b-2 border-primary font-medium text-primary" : "text-muted")}
+                className={cn("flex-1 cursor-pointer whitespace-nowrap px-2 py-2.5", tab === t ? "border-b-2 border-primary font-medium text-primary" : "border-b-2 border-transparent text-muted hover:text-foreground")}
               >
-                {t === "comments" ? `Comments (${comments.length})` : t === "review" ? "Review" : t === "notes" ? "AI notes" : "Versions"}
+                {t === "comments" ? (
+                  <>
+                    Comments <span className="tabular-nums opacity-70">({comments.length})</span>
+                  </>
+                ) : t === "review" ? (
+                  "Review"
+                ) : (
+                  "AI notes"
+                )}
               </button>
             ))}
-            <button
-              type="button"
-              title={wide ? "Narrower sidebar" : "Wider sidebar"}
-              aria-label={wide ? "Narrower sidebar" : "Wider sidebar"}
-              onClick={() => setWide((w) => !w)}
-              className="cursor-pointer px-3 py-2 text-muted hover:text-foreground"
-            >
-              {wide ? <PanelRightClose size={16} /> : <PanelRightOpen size={16} />}
-            </button>
+            {tab === "versions" && <span className="whitespace-nowrap border-b-2 border-primary px-2 py-2.5 font-medium text-primary">Versions</span>}
+            <div ref={menuRef} className="relative">
+              <button
+                type="button"
+                aria-label="More"
+                aria-haspopup="menu"
+                aria-expanded={menu}
+                onClick={() => setMenu((m) => !m)}
+                className={cn("cursor-pointer rounded-md px-3 py-2.5 text-muted hover:text-foreground", menu && "text-foreground")}
+              >
+                <Ellipsis size={16} />
+              </button>
+              {menu && (
+                <div role="menu" className="absolute right-1 top-full z-30 mt-1 w-52 rounded-lg border border-border bg-surface p-1 text-sm shadow-lg">
+                  {staff && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setTab("versions");
+                        setMenu(false);
+                      }}
+                      className={cn("flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-left hover:bg-background", tab === "versions" && "font-medium text-primary")}
+                    >
+                      <History size={14} /> Versions
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setWide((w) => !w);
+                      setMenu(false);
+                    }}
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-left hover:bg-background"
+                  >
+                    {wide ? <PanelRightClose size={14} /> : <PanelRightOpen size={14} />} {wide ? "Narrower sidebar" : "Wider sidebar"}
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto p-4">
