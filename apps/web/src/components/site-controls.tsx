@@ -4,7 +4,7 @@ import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Camera, CheckCircle2, ChevronRight, Lock, LockOpen, LogIn, Copy, ExternalLink, Eye, Globe, History, Loader2, Plug, RefreshCw, Rocket, RotateCcw, Send, XCircle } from "lucide-react";
 import type { ProjectStatus } from "@acfb/shared";
-import { publishToLive, pullWordPressEdits, setLiveLock, updateStagingPlugins, wpAdminLoginLink, restoreSiteSnapshot, revealWpPassword, takeManualSnapshot } from "@/app/admin/site-actions";
+import { publishToLive, pullWordPressEdits, setLiveLock, stagingHasUnpublishedEdits, updateStagingPlugins, wpAdminLoginLink, restoreSiteSnapshot, revealWpPassword, takeManualSnapshot } from "@/app/admin/site-actions";
 import { staffTransition } from "@/app/admin/actions";
 import { Badge, Button, Card } from "@/components/ui";
 import { BuildProgress } from "@/components/build-progress";
@@ -60,6 +60,27 @@ export function SiteControls({ projectId, status, admin, failure, placeholders, 
   const [allSnaps, setAllSnaps] = useState(false);
   const [confirmUnlock, setConfirmUnlock] = useState(false);
   const [confirmPlugins, setConfirmPlugins] = useState(false);
+  // Edits made straight in staging wp-admin (pages, settings, plugin installs) since the last publish.
+  // null = still checking, "error" = couldn't check (Publish stays available).
+  const [wpEdits, setWpEdits] = useState<boolean | "error" | null>(null);
+  const checkEdits = status === "live" && Boolean(live?.sameAsStaging);
+  const liveBuilt = live?.lastBuiltAt ?? null;
+  useEffect(() => {
+    if (!checkEdits) return;
+    let stop = false;
+    const check = async () => {
+      const r = await stagingHasUnpublishedEdits(projectId);
+      if (!stop) setWpEdits(r.ok ? r.changed : "error");
+    };
+    void check();
+    // Back from editing staging in another tab → check again.
+    const onFocus = () => void check();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      stop = true;
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [checkEdits, liveBuilt, projectId]);
   const working = status === "provisioning" || status === "building" || status === "launching" || Boolean(env?.currentStep) || Boolean(live?.currentStep);
 
   useEffect(() => {
@@ -78,6 +99,7 @@ export function SiteControls({ projectId, status, admin, failure, placeholders, 
     });
 
   const lastDeploy = deployments[0];
+  const hasNew = Boolean(live && (!live.sameAsStaging || wpEdits === true || wpEdits === "error"));
 
   return (
     <Card className="space-y-4 p-5">
@@ -251,6 +273,7 @@ export function SiteControls({ projectId, status, admin, failure, placeholders, 
           )}
           {admin && live && status === "live" && (
             <div className="space-y-2 bg-background/60 p-3">
+              {/* Publish only when staging has something live doesn't. */}
               {confirmPublish ? (
                 <>
                   <p className="text-xs text-muted">Copy staging to live? Live is snapshotted first and restored automatically if anything fails.</p>
@@ -264,12 +287,22 @@ export function SiteControls({ projectId, status, admin, failure, placeholders, 
                   </div>
                 </>
               ) : (
-                <Button size="sm" className="w-full" variant={live.sameAsStaging ? "secondary" : "primary"} disabled={working} onClick={() => setConfirmPublish(true)}>
+                <Button size="sm" className="w-full" variant={hasNew ? "primary" : "secondary"} disabled={working || !hasNew} onClick={() => setConfirmPublish(true)}>
                   <Send size={14} /> Publish staging → live
                 </Button>
               )}
-              <p className={cn("text-xs", live.sameAsStaging ? "text-muted" : "text-warning")}>
-                {live.sameAsStaging ? "Live is up to date with staging." : live.pluginsPending ? "Staging has plugin updates that are not live yet." : "Staging has changes that are not live yet."}
+              <p className={cn("text-xs", hasNew && wpEdits !== "error" ? "text-warning" : "text-muted")}>
+                {!live.sameAsStaging
+                  ? live.pluginsPending
+                    ? "Staging has plugin updates that are not live yet."
+                    : "Staging has changes that are not live yet."
+                  : wpEdits === true
+                    ? "Staging has wp-admin edits that are not live yet."
+                    : wpEdits === "error"
+                      ? "Couldn't check staging for edits — publish if you changed something there."
+                      : wpEdits === null
+                        ? "Checking staging for changes…"
+                        : "Nothing new to publish — live matches staging."}
               </p>
             </div>
           )}

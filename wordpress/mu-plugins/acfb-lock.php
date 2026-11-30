@@ -80,6 +80,34 @@ if (acfb_locked()) {
     }, 0, 3);
 }
 
+// Staging: remember when someone last changed something in wp-admin (save, settings, plugin
+// install…), so the dashboard knows there is something new to publish. The platform's own steps
+// (WP-CLI) are tracked by the dashboard itself.
+function acfb_mark_changed(): void
+{
+    if (acfb_env() === 'live' || (defined('WP_CLI') && WP_CLI)) {
+        return;
+    }
+    update_option('acfb_changed_at', time(), false);
+}
+
+if (acfb_env() !== 'live') {
+    foreach (['activated_plugin', 'deactivated_plugin', 'deleted_plugin', 'upgrader_process_complete', 'switch_theme', 'add_attachment', 'delete_attachment'] as $acfb_hook) {
+        add_action($acfb_hook, 'acfb_mark_changed');
+    }
+    add_action('shutdown', function () {
+        if (!is_user_logged_in() || in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['GET', 'HEAD', 'OPTIONS'], true) || http_response_code() >= 400) {
+            return;
+        }
+        $action = isset($_REQUEST['action']) && is_string($_REQUEST['action']) ? sanitize_key(wp_unslash($_REQUEST['action'])) : '';
+        // Pure UI calls (autosave heartbeat, panel order, post locks) change nothing on the site.
+        if (in_array($action, ['heartbeat', 'acfb_contact', 'closed-postboxes', 'meta-box-order', 'wp-remove-post-lock', 'dashboard-widgets', 'get-community-events', 'wp-compression-test', 'rest-nonce'], true)) {
+            return;
+        }
+        acfb_mark_changed();
+    });
+}
+
 // Say where you are, on every wp-admin screen.
 add_action('admin_notices', function () {
     if (acfb_env() !== 'live') {

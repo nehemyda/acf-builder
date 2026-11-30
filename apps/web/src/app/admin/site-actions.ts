@@ -126,6 +126,19 @@ export async function setLiveLock(projectId: string, minutes: number): Promise<R
   }
 }
 
+/** True when staging was changed in wp-admin after the last publish (edits, settings, plugin installs). */
+export async function stagingHasUnpublishedEdits(projectId: string): Promise<Result<{ changed: boolean }>> {
+  try {
+    const { p, env, site } = await siteFor(projectId);
+    const live = await db.query.siteEnvironments.findFirst({ where: and(eq(siteEnvironments.siteId, site.id), eq(siteEnvironments.name, "live")) });
+    if (!live?.lastBuiltAt) return { ok: true, changed: false };
+    const r = await executeWorkflow<{ changedAt: number }>("stagingChangedWorkflow", `stagingchanged-${env.id}-${randomUUID()}`, { projectId: p.id }, 30_000);
+    return { ok: true, changed: r.changedAt * 1000 > live.lastBuiltAt.getTime() };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message.slice(0, 200) };
+  }
+}
+
 /** Update the plugins on staging (backup first, checked, then QA). Publish afterwards to put them live. */
 export async function updateStagingPlugins(projectId: string): Promise<Result> {
   try {

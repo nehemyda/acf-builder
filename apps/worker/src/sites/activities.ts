@@ -28,7 +28,7 @@ import {
 import { decryptSecret, encryptSecret, generatePassword } from "@acfb/shared/secret";
 import { ensureBucket, getObjectBytes } from "../storage";
 import { docker, run, sleep, wp } from "./exec";
-import { installGuards, relockLive } from "./guard";
+import { installGuards, markStagingChanged, relockLive } from "./guard";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
 const DATA = path.join(ROOT, "data");
@@ -483,7 +483,10 @@ export async function restoreSnapshot({ snapshotId }: { snapshotId: string }): P
     await wp(env.containerName, ["cache", "flush"]).catch(() => undefined);
     // Older snapshots may predate the guards; live always comes back locked.
     if (env.name === "live") await relockLive(env);
-    else await installGuards(env.containerName, env.name);
+    else {
+      await installGuards(env.containerName, env.name);
+      await markStagingChanged(env.containerName); // staging now differs from what was published
+    }
 
     // WordPress is back to the snapshot: so is the WP-edit baseline (null for older snapshots).
     await db.update(siteEnvironments).set({ themeCommit: snap.themeCommit, designId: snap.designId, wpBaseline: snap.wpBaseline ?? null }).where(eq(siteEnvironments.id, env.id));

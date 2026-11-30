@@ -72,3 +72,17 @@ export async function ensureSiteGuards({ projectId }: { projectId: string }): Pr
   }
   return { envs: done };
 }
+
+/** When staging was last changed in wp-admin (unix seconds, 0 = never), recorded by acfb-lock.php. */
+export async function stagingChangedAt({ projectId }: { projectId: string }): Promise<{ changedAt: number }> {
+  const site = await db.query.sites.findFirst({ where: eq(sites.projectId, projectId) });
+  const staging = site ? await db.query.siteEnvironments.findFirst({ where: and(eq(siteEnvironments.siteId, site.id), eq(siteEnvironments.name, "staging")) }) : undefined;
+  if (!staging) return { changedAt: 0 };
+  const { stdout } = await wp(staging.containerName, ["option", "get", "acfb_changed_at"], { timeoutMs: 15_000 }).catch(() => ({ stdout: "0" }));
+  return { changedAt: Number.parseInt(stdout.trim(), 10) || 0 };
+}
+
+/** Marks staging as changed (a restore or other platform step that live doesn't have yet). */
+export async function markStagingChanged(container: string): Promise<void> {
+  await wp(container, ["option", "update", "acfb_changed_at", String(Math.floor(Date.now() / 1000)), "--autoload=no"]).catch(() => undefined);
+}

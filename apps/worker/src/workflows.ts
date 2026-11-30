@@ -398,6 +398,11 @@ export async function liveLockWorkflow(input: { projectId: string; minutes: numb
   return login.setLiveLock(input);
 }
 
+/** When staging was last changed in wp-admin (for "is there anything to publish?"). */
+export async function stagingChangedWorkflow({ projectId }: { projectId: string }): Promise<{ changedAt: number }> {
+  return login.stagingChangedAt({ projectId });
+}
+
 /** Puts the login + lock mu-plugins on every environment (sites built before the lock existed). */
 export async function siteGuardsWorkflow({ projectId }: { projectId: string }): Promise<{ envs: string[] }> {
   return login.ensureSiteGuards({ projectId });

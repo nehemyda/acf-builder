@@ -155,6 +155,6 @@ export * from "./sites/activities";
 export { syncWpEdits } from "./sites/sync";
 export { shootComment } from "./comment-shots";
 export { prepareWpLogin } from "./sites/login";
-export { ensureSiteGuards, setLiveLock } from "./sites/guard";
+export { ensureSiteGuards, setLiveLock, stagingChangedAt } from "./sites/guard";
 export * from "./qa/activities";
 export * from "./agent/activities";
