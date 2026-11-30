@@ -63,7 +63,25 @@ function siteOutline(spec: DesignSpec) {
 }
 
 /** Step 1: turn the request into operations. */
-export async function planAgentEdit(spec: DesignSpec, request: string): Promise<{ plan: AgentPlan; usage: AiUsageTotals }> {
+/** An earlier message in the same chat (so follow-ups like "a bit darker" make sense). */
+export interface ChatTurn {
+  request: string;
+  summary: string | null;
+  /** kept, undone, failed or waiting */
+  outcome: string;
+}
+
+export async function planAgentEdit(
+  spec: DesignSpec,
+  request: string,
+  opts: { history?: ChatTurn[]; stage?: "site" | "design" } = {},
+): Promise<{ plan: AgentPlan; usage: AiUsageTotals }> {
+  const history = (opts.history ?? []).slice(-6);
+  const earlier = history.length
+    ? `\nEarlier in this conversation (oldest first) — use it to understand follow-ups like "a bit darker" or "undo that part", but only do what the NEW request asks:\n${history
+        .map((h, i) => `${i + 1}. Asked: "${h.request.slice(0, 400)}" → ${h.outcome}${h.summary ? `: ${h.summary.slice(0, 200)}` : ""}`)
+        .join("\n")}\n`
+    : "";
   const ai = new Session();
   const slugs = spec.pages.map((p) => p.slug);
   const ids = spec.pages.flatMap((p) => p.sections.map((s) => s.id));
@@ -86,9 +104,9 @@ export async function planAgentEdit(spec: DesignSpec, request: string): Promise<
   const out = await ai.object(
     Plan,
     SYSTEM,
-    `An agency admin asked for this change to a live client website:
+    `An agency admin asked for this change to a ${opts.stage === "design" ? "client website design (not built yet)" : "live client website"}:
 """${request}"""
-
+${earlier}
 Plan it as a short list of operations (max 8):
 - edit_section: change one existing section (needs page + sectionId). Text, items, layout variant or background.
 - add_section: insert a new section (needs page + sectionType; afterSectionId = section to insert after, or null for the end).

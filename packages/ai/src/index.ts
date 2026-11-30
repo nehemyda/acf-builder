@@ -11,7 +11,7 @@ export {
   type GenerateResult,
   type RevisionNote,
 } from "./gemini";
-export { planAgentEdit, executeAgentPlan, diffSpecs, changedPages, AGENT_OPS, type AgentOp, type AgentPlan, type SpecChange } from "./agent";
+export { planAgentEdit, executeAgentPlan, diffSpecs, changedPages, AGENT_OPS, type AgentOp, type AgentPlan, type SpecChange, type ChatTurn } from "./agent";
 export { EXEMPLARS, pickExemplars, type Exemplar } from "./engine/exemplars";
 export { normalizeComposed } from "./engine/normalize";
 export { generateDesignV2, type V2Options, type V2Result } from "./engine/generate";

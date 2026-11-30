@@ -44,6 +44,8 @@ export function describeAudit(action: string, after: unknown, meta: unknown): st
   }
   if (action === "site.created") return "WordPress site created";
   if (action === "site.credentials_viewed") return "WordPress password viewed";
+  if (action === "design.chat_edit") return "Design changed in the AI chat";
+  if (action === "design.chat_undone") return "AI chat change undone";
   if (action === "design.content_updated") return "Content changes applied to the design";
   if (action === "form.edited_by_staff") return "Content edited by staff";
   if (action === "site.wp_admin_login") return "Logged in to wp-admin (one-click)";

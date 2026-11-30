@@ -4,16 +4,19 @@
  * Discard (or any failure after deploy) restores the pre-agent snapshot.
  */
 import { chromium } from "playwright";
-import { buildDesignInput, changedPages, diffSpecs, executeAgentPlan, planAgentEdit } from "@acfb/ai";
+import { buildDesignInput, changedPages, diffSpecs, executeAgentPlan, planAgentEdit, type ChatTurn } from "@acfb/ai";
 import type { Answers } from "@acfb/industries";
 import {
   agentActions,
   agentSessions,
   and,
   db,
+  designComments,
   designs,
   desc,
   eq,
+  isNull,
+  lt,
   formSubmissions,
   max,
   projects,
@@ -29,6 +32,7 @@ import { putObject } from "../storage";
 async function load(sessionId: string) {
   const s = await db.query.agentSessions.findFirst({ where: eq(agentSessions.id, sessionId) });
   if (!s) throw new Error("Agent session not found");
+  if (!s.environmentId) throw new Error("This AI change is for the design, not a site");
   const env = await db.query.siteEnvironments.findFirst({ where: eq(siteEnvironments.id, s.environmentId) });
   const project = await db.query.projects.findFirst({ where: eq(projects.id, s.projectId) });
   if (!env || !project) throw new Error("Site or project missing");
@@ -77,7 +81,7 @@ export async function agentPlanStep({ sessionId }: { sessionId: string }): Promi
   const d = baseId ? await db.query.designs.findFirst({ where: eq(designs.id, baseId) }) : undefined;
   if (!d?.spec) throw new Error("The site has no deployed design");
   const t = Date.now();
-  const { plan, usage } = await planAgentEdit(d.spec, s.request);
+  const { plan, usage } = await planAgentEdit(d.spec, s.request, { history: await chatHistory(s.projectId, s.createdAt), stage: "site" });
   await log(sessionId, "plan", { request: s.request }, plan, true, Date.now() - t);
   if (plan.refusal || plan.operations.length === 0) {
     await db
@@ -204,6 +208,11 @@ export async function agentFinalizeStep({ sessionId, decision, actorId }: { sess
 
 /** Failure: if anything was deployed, put the site back. */
 export async function agentFailStep({ sessionId, error }: { sessionId: string; error: string }) {
+  const row = await db.query.agentSessions.findFirst({ where: eq(agentSessions.id, sessionId) });
+  if (row && !row.environmentId) {
+    await db.update(agentSessions).set({ status: "failed", error }).where(eq(agentSessions.id, sessionId));
+    return;
+  }
   const { s, env } = await load(sessionId);
   let restored = false;
   if (s.preSnapshotId && s.resultDesignId) {
@@ -215,4 +224,90 @@ export async function agentFailStep({ sessionId, error }: { sessionId: string; e
     .where(eq(agentSessions.id, sessionId));
   await db.update(siteEnvironments).set({ currentStep: null }).where(eq(siteEnvironments.id, env.id));
   await log(sessionId, "failed", {}, { error, restored }, false);
+}
+
+const OUTCOME: Record<string, string> = { applied: "done and kept", discarded: "done, then undone", failed: "not done", awaiting_approval: "done, waiting for a decision" };
+
+/** Earlier messages of the project's AI chat (oldest first), for follow-up requests. */
+async function chatHistory(projectId: string, before: Date): Promise<ChatTurn[]> {
+  const rows = await db.query.agentSessions.findMany({
+    where: and(eq(agentSessions.projectId, projectId), lt(agentSessions.createdAt, before)),
+    orderBy: desc(agentSessions.createdAt),
+    limit: 6,
+  });
+  return rows.reverse().map((r) => ({ request: r.request, summary: r.summary, outcome: OUTCOME[r.status] ?? r.status }));
+}
+
+/**
+ * Design stage (no WordPress yet): plan + edit the current design and save it as a new version
+ * straight away (the chat's "apply straight away"). Open comments move to the new version.
+ * Undo (web) puts the previous version back.
+ */
+export async function agentDesignEditStep({ sessionId }: { sessionId: string }): Promise<{ ok: boolean }> {
+  const s = await db.query.agentSessions.findFirst({ where: eq(agentSessions.id, sessionId) });
+  if (!s) throw new Error("Agent session not found");
+  const project = await db.query.projects.findFirst({ where: eq(projects.id, s.projectId) });
+  if (!project?.currentDesignId) throw new Error("The project has no design yet");
+  const base = await db.query.designs.findFirst({ where: eq(designs.id, project.currentDesignId) });
+  if (!base?.spec) throw new Error("The current design is empty");
+
+  let t = Date.now();
+  const { plan, usage } = await planAgentEdit(base.spec, s.request, { history: await chatHistory(s.projectId, s.createdAt), stage: "design" });
+  await log(sessionId, "plan", { request: s.request }, plan, true, Date.now() - t);
+  if (plan.refusal || plan.operations.length === 0) {
+    await db
+      .update(agentSessions)
+      .set({ status: "failed", summary: plan.summary, error: plan.refusal ?? "The AI found nothing to change.", aiUsage: sumUsage(null, usage), baseDesignId: base.id })
+      .where(eq(agentSessions.id, sessionId));
+    return { ok: false };
+  }
+  await db.update(agentSessions).set({ status: "working", plan: plan.operations as AgentOperation[], summary: plan.summary, baseDesignId: base.id, aiUsage: sumUsage(null, usage) }).where(eq(agentSessions.id, sessionId));
+
+  const input = await brief(project.id);
+  const { fillStockPhotos } = await import("../photos");
+  t = Date.now();
+  const res = await executeAgentPlan(base.spec, plan.operations, input, (tool, i, o, ok, ms) => log(sessionId, tool, i, o, ok, ms), async (spec) => {
+    const r = await fillStockPhotos(spec, project.id);
+    if (r.filled === 0 && r.errors[0]) throw new Error(r.errors[0]);
+    return `${r.filled} photo(s) added${r.provider ? ` from ${r.provider}` : ""}`;
+  });
+  const changes = diffSpecs(base.spec, res.spec);
+  if (changes.length === 0) throw new Error("The AI's edits produced no changes to the design.");
+
+  // The project may have moved on meanwhile (e.g. approved): only replace the design it started from.
+  const now = await db.query.projects.findFirst({ where: eq(projects.id, project.id) });
+  if (now?.currentDesignId !== base.id || !["design_internal_review", "design_revision"].includes(now.status)) {
+    throw new Error("The design changed while the AI was working. Send the message again.");
+  }
+  const [{ v } = { v: 0 }] = await db.select({ v: max(designs.version) }).from(designs).where(eq(designs.projectId, project.id));
+  const total = sumUsage(sumUsage(null, usage), res.usage);
+  await db.transaction(async (tx) => {
+    const [d] = await tx
+      .insert(designs)
+      .values({ projectId: project.id, version: (v ?? 0) + 1, spec: res.spec, source: "agent_edit", parentDesignId: base.id, status: "ready", issues: res.issues, createdBy: s.requestedBy, aiUsage: total })
+      .returning();
+    await tx.update(designs).set({ status: "superseded" }).where(eq(designs.id, base.id));
+    await tx.update(projects).set({ currentDesignId: d!.id }).where(eq(projects.id, project.id));
+    // Open comments stay open on the new version (so "Apply comments with AI" still sees them).
+    await tx
+      .update(designComments)
+      .set({ designId: d!.id })
+      .where(and(eq(designComments.designId, base.id), isNull(designComments.resolvedAt), isNull(designComments.deletedAt)));
+    await tx
+      .update(agentSessions)
+      .set({ status: "applied", plan: res.ops as AgentOperation[], resultDesignId: d!.id, changes, aiUsage: total, decidedAt: new Date() })
+      .where(eq(agentSessions.id, sessionId));
+    await writeAudit(tx, {
+      organizationId: project.organizationId,
+      actorType: "ai_agent",
+      actorId: null,
+      action: "design.chat_edit",
+      entityType: "project",
+      entityId: project.id,
+      after: { sessionId, designId: d!.id, version: d!.version, changes: changes.length },
+      meta: { request: s.request.slice(0, 500), requestedBy: s.requestedBy },
+    });
+  });
+  await log(sessionId, "design.save", {}, { changes: changes.length }, true, Date.now() - t);
+  return { ok: true };
 }

@@ -49,6 +49,11 @@ export async function DesignCard({ project, audience }: { project: { id: string;
           Open design preview <ArrowRight size={14} />
         </Link>
       )}
+      {audience === "staff" && project.currentDesignId && ["design_internal_review", "design_revision", "design_client_review"].includes(project.status) && (
+        <Link href={`/admin/projects/${project.id}/agent`} className="mt-3 flex items-center justify-center gap-2 rounded-lg bg-primary-soft px-3 py-2 text-sm font-medium text-primary hover:bg-primary/15">
+          ✨ Chat with AI to change the design
+        </Link>
+      )}
     </Card>
   );
 }

@@ -648,9 +648,8 @@ export const agentSessions = pgTable(
     projectId: uuid("project_id")
       .notNull()
       .references(() => projects.id),
-    environmentId: uuid("environment_id")
-      .notNull()
-      .references(() => siteEnvironments.id),
+    /** The site environment edited; null for a design-stage chat edit (no WordPress yet). */
+    environmentId: uuid("environment_id").references(() => siteEnvironments.id),
     requestedBy: text("requested_by")
       .notNull()
       .references(() => user.id),

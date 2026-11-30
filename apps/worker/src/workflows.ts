@@ -433,6 +433,17 @@ export async function agentWorkflow({ sessionId }: { sessionId: string }): Promi
   return got && d ? d.decision : "expired";
 }
 
+/** Design-stage AI chat message: edits the current design and saves a new version straight away. */
+export async function agentDesignWorkflow({ sessionId }: { sessionId: string }): Promise<string> {
+  try {
+    const r = await agent.agentDesignEditStep({ sessionId });
+    return r.ok ? "applied" : "refused";
+  } catch (e) {
+    await agent.agentFailStep({ sessionId, error: errText(e) });
+    return "failed";
+  }
+}
+
 /* ---------------- Launch + publish (Phase 5) ---------------- */
 
 /** Provision live, copy staging → live, check it, snapshot it. */

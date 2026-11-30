@@ -99,6 +99,13 @@
       "when": 1795636265764,
       "tag": "0013_comment_resolved_by",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1795643632647,
+      "tag": "0014_agent_design_chat",
+      "breakpoints": true
     }
   ]
 }

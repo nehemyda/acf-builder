@@ -1,17 +1,20 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, ArrowRight, Check, CheckCircle2, Circle, ExternalLink, Loader2, Send, Sparkles, Undo2, XCircle } from "lucide-react";
+import { Bot, Check, CheckCircle2, ExternalLink, Eye, Loader2, Send, Undo2, XCircle } from "lucide-react";
 import type { ProjectStatus } from "@acfb/shared";
-import { decideAgent, startAgent } from "@/app/admin/agent-actions";
+import { decideAgent, sendChatMessage, undoDesignChat } from "@/app/admin/agent-actions";
 import { publishToLive } from "@/app/admin/site-actions";
-import { Badge, Button, Card, Textarea } from "@/components/ui";
-import { cn, timeAgo } from "@/lib/utils";
+import { Badge, Button } from "@/components/ui";
+import { timeAgo } from "@/lib/utils";
+
+export type ChatStage = "design" | "site" | "none";
 
 export interface SessionView {
   id: string;
+  kind: "design" | "site";
   request: string;
   status: string;
   summary: string | null;
@@ -22,89 +25,65 @@ export interface SessionView {
   createdAt: string;
   usage: string | null;
   shots: { page: string; before?: string; after?: string }[];
+  resultDesignId: string | null;
 }
 
-const EXAMPLES = [
-  "Make the Book Appointment buttons green and add an FAQ about insurance on the home page",
-  "Use a warmer, friendlier tone in the home page hero",
-  "Change the footer background to the brand color",
-  "Replace the placeholder images with real photos",
-];
-
-const STATUS: Record<string, { label: string; tone: "neutral" | "primary" | "success" | "warning" | "danger" }> = {
-  planning: { label: "AI is planning", tone: "primary" },
-  working: { label: "AI is editing staging", tone: "primary" },
-  awaiting_approval: { label: "Needs your decision", tone: "warning" },
-  applied: { label: "Kept", tone: "success" },
-  discarded: { label: "Undone", tone: "neutral" },
-  failed: { label: "Not applied", tone: "danger" },
+const EXAMPLES: Record<"design" | "site", string[]> = {
+  design: ["Make the hero warmer and more inviting", "Use a darker green for the buttons", "Add an FAQ section about parking to the home page", "Shorten the About page story"],
+  site: ["Make the Book buttons green", "Add an FAQ about insurance on the home page", "Change the footer background to the brand color", "Replace the placeholder images with real photos"],
 };
 
-const OP_LABEL: Record<string, string> = {
-  edit_section: "Edit section",
-  add_section: "Add section",
-  remove_section: "Remove section",
-  update_tokens: "Update colors / fonts",
-  update_header: "Update header",
-  update_footer: "Update footer",
-  fill_stock_photos: "Add stock photos",
+const STATUS: Record<string, { label: string; tone: "neutral" | "primary" | "success" | "warning" | "danger" }> = {
+  planning: { label: "Thinking", tone: "primary" },
+  working: { label: "Editing", tone: "primary" },
+  awaiting_approval: { label: "Check it", tone: "warning" },
+  applied: { label: "Done", tone: "success" },
+  discarded: { label: "Undone", tone: "neutral" },
+  failed: { label: "Not done", tone: "danger" },
 };
 
 function show(v: unknown): string {
   if (v === null || v === undefined || v === "") return "—";
   if (typeof v === "string") return v;
   const s = JSON.stringify(v);
-  return s.length > 160 ? `${s.slice(0, 160)}…` : s;
+  return s.length > 140 ? `${s.slice(0, 140)}…` : s;
 }
 
-/** Older runs stored technical labels ("Home › Designed section › nodes › 6 › text"): tidy them for display. */
+/** Older runs stored technical labels ("Home › Designed section › nodes › 6 › text"): tidy for display. */
 function friendly(label: string): { where: string; what: string } {
-  const parts = label
-    .replace(/ › nodes › \d+/g, "")
-    .replace("Designed section", "Section")
-    .split(" › ")
-    .filter(Boolean);
+  const parts = label.replace(/ › nodes › \d+/g, "").replace("Designed section", "Section").split(" › ").filter(Boolean);
   if (parts.length <= 1) return { where: "", what: parts[0] ?? label };
   return { where: parts.slice(0, 2).join(" · "), what: parts.slice(2).join(" › ") || "content" };
 }
 
-/** Where the selected change is in the flow: 1 describe · 2 AI edits staging · 3 you check · 4 publish. */
-function stepOf(s: SessionView | null): number {
-  if (!s) return 1;
-  if (s.status === "planning" || s.status === "working") return 2;
-  if (s.status === "awaiting_approval") return 3;
-  if (s.status === "applied") return 4;
-  return 1;
-}
-
-export function AgentWorkspace({
+export function AgentChat({
   projectId,
-  canEdit,
+  stage,
   projectStatus,
+  canEdit,
+  currentDesignId,
   stagingUrl,
   live,
-  sessions,
-  selected,
-  actions,
+  messages,
 }: {
   projectId: string;
-  canEdit: boolean;
+  stage: ChatStage;
   projectStatus: ProjectStatus;
+  canEdit: boolean;
+  currentDesignId: string | null;
   stagingUrl: string | null;
   live: { url: string; sameAsStaging: boolean } | null;
-  sessions: { id: string; request: string; status: string; createdAt: string }[];
-  selected: SessionView | null;
-  actions: { seq: number; tool: string; ok: boolean; ms: number | null; output: string }[];
+  messages: SessionView[];
 }) {
   const router = useRouter();
-  const [request, setRequest] = useState("");
+  const [text, setText] = useState("");
   const [busy, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [published, setPublished] = useState(false);
-  const running = selected && (selected.status === "planning" || selected.status === "working");
-  const active = sessions.find((s) => ["planning", "working", "awaiting_approval"].includes(s.status));
-  const latestId = sessions[0]?.id;
-  const step = stepOf(selected?.id === latestId || active ? selected : null);
+  const bottom = useRef<HTMLDivElement>(null);
+  const running = messages.some((m) => m.status === "planning" || m.status === "working");
+  const waiting = messages.find((m) => m.status === "awaiting_approval");
+  const last = messages[messages.length - 1];
 
   useEffect(() => {
     if (!running) return;
@@ -112,286 +91,247 @@ export function AgentWorkspace({
     return () => clearInterval(t);
   }, [running, router]);
 
-  const submit = () =>
+  useEffect(() => {
+    bottom.current?.scrollIntoView({ block: "end" });
+  }, [messages.length, last?.status]);
+
+  const blocked =
+    stage === "none"
+      ? "The AI chat is available once a design exists, and again after the site is built."
+      : projectStatus === "design_client_review"
+        ? "The client is reviewing this version. Click “Request changes” in the design preview (Admins can do it for the client), then chat."
+        : projectStatus === "design_generating"
+          ? "A design version is being generated — chat when it's ready."
+          : projectStatus === "qa"
+            ? "QA is checking the site — chat when it finishes."
+            : !canEdit
+              ? "Only Admins can change a built site."
+              : null;
+
+  const send = () =>
     start(async () => {
       setError(null);
-      const r = await startAgent(projectId, request);
+      const r = await sendChatMessage(projectId, text);
       if (!r.ok) return setError(r.error);
-      setRequest("");
-      router.push(`/admin/projects/${projectId}/agent?s=${r.sessionId}`);
+      setText("");
       router.refresh();
     });
 
-  const decide = (d: "approve" | "discard") =>
-    selected &&
+  const act = (fn: () => Promise<{ ok: boolean; error?: string }>, after?: () => void) =>
     start(async () => {
       setError(null);
-      const r = await decideAgent(projectId, selected.id, d);
-      if (!r.ok) return setError(r.error);
+      const r = await fn();
+      if (!r.ok) return setError(r.error ?? "Failed");
+      after?.();
       setTimeout(() => router.refresh(), 1500);
       router.refresh();
     });
 
-  const publish = () =>
-    start(async () => {
-      setError(null);
-      const r = await publishToLive(projectId);
-      if (!r.ok) return setError(r.error ?? "Could not publish");
-      setPublished(true);
-      router.refresh();
-    });
-
-  const composer = canEdit && !active && (
-    <Card className="space-y-3 p-5">
-      <div className="flex items-center gap-2 font-semibold">
-        <Sparkles size={18} className="text-primary" /> What should change on the website?
-      </div>
-      <Textarea placeholder="e.g. Add an FAQ about insurance on the home page" value={request} onChange={(e) => setRequest(e.target.value)} disabled={busy || projectStatus === "qa"} />
-      <div className="flex flex-wrap gap-2">
-        {EXAMPLES.map((ex) => (
-          <button key={ex} type="button" onClick={() => setRequest(ex)} className="cursor-pointer rounded-full border border-border px-3 py-1 text-xs text-muted hover:border-primary/40 hover:text-foreground">
-            {ex}
-          </button>
-        ))}
-      </div>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-xs text-muted">A backup (snapshot) is taken first. Only the staging copy changes.</p>
-        <Button disabled={busy || request.trim().length < 5 || projectStatus === "qa"} onClick={submit}>
-          {busy ? <Loader2 size={16} className="animate-spin" /> : <Sparkles size={16} />} Make this change
-        </Button>
-      </div>
-      {projectStatus === "qa" && <p className="text-xs text-muted">QA is running — you can ask for changes when it finishes.</p>}
-    </Card>
-  );
-
   return (
-    <div className="space-y-6">
-      <Steps step={step} />
-
-      <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
-        <div className="space-y-4">
-          {error && (
-            <p role="alert" className="rounded-lg border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">
-              {error}
-            </p>
-          )}
-
-          {/* A change that is running or waiting comes first; the request box is hidden until it's decided. */}
-          {active && selected?.id !== active.id && (
-            <Link href={`/admin/projects/${projectId}/agent?s=${active.id}`} className="flex items-center justify-between gap-3 rounded-xl border border-warning/40 bg-warning/10 px-4 py-3 text-sm">
-              <span className="flex items-center gap-2 font-medium">
-                <AlertTriangle size={16} className="text-warning" /> A change is waiting for your decision: “{active.request.slice(0, 80)}”
-              </span>
-              <ArrowRight size={16} />
-            </Link>
-          )}
-
-          {selected && (
-            <Card className={cn("space-y-5 p-5", selected.status === "awaiting_approval" && "border-warning/50 ring-2 ring-warning/20")}>
-              {/* Header: the request and where it stands */}
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="text-xs text-muted">
-                    Asked by {selected.by} · {timeAgo(selected.createdAt)}
-                    {selected.usage && ` · ${selected.usage}`}
+    <div className="mx-auto flex max-w-3xl flex-col">
+      {/* Thread */}
+      <div className="space-y-5 pb-4">
+        {messages.length === 0 && (
+          <div className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted">
+            <Bot size={28} className="mx-auto mb-2 text-primary" />
+            Tell the AI what to change — or paste the client&apos;s email. Follow up as you would with a designer: “a bit darker”, “undo the FAQ part”…
+          </div>
+        )}
+        {messages.map((m) => {
+          const isLast = m.id === last?.id;
+          return (
+            <div key={m.id} className="space-y-2">
+              {/* You */}
+              <div className="flex justify-end">
+                <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-primary px-4 py-2.5 text-sm text-white">
+                  <div className="whitespace-pre-wrap break-words">{m.request}</div>
+                  <div className="mt-1 text-right text-[10px] text-white/70">
+                    {m.by} · {timeAgo(m.createdAt)}
                   </div>
-                  <div className="mt-1 font-medium">“{selected.request}”</div>
                 </div>
-                <Badge tone={STATUS[selected.status]?.tone ?? "neutral"}>{STATUS[selected.status]?.label ?? selected.status}</Badge>
               </div>
-
-              {running && (
-                <p className="flex items-center gap-2 rounded-lg bg-primary-soft px-3 py-2 text-sm text-primary">
-                  <Loader2 size={14} className="animate-spin" />
-                  {selected.status === "planning" ? "Working out what to change…" : "Taking a backup, editing and updating the staging site…"}
-                </p>
-              )}
-
-              {/* Decision first: what happened and the two choices */}
-              {selected.status === "awaiting_approval" && (
-                <div className="space-y-3 rounded-lg border border-warning/40 bg-warning/5 p-4">
-                  <div className="font-semibold">Check the change, then keep it or undo it</div>
-                  {selected.summary && <p className="text-sm">{selected.summary}</p>}
-                  <p className="text-xs text-muted">
-                    It&apos;s already on the staging site.{" "}
-                    {stagingUrl && (
-                      <a href={stagingUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-primary hover:underline">
-                        Open staging <ExternalLink size={11} />
-                      </a>
-                    )}
-                  </p>
-                  {canEdit ? (
-                    <div className="flex flex-wrap gap-2">
-                      <Button disabled={busy} onClick={() => decide("approve")}>
-                        <Check size={16} /> Keep this change
-                      </Button>
-                      <Button variant="secondary" disabled={busy} onClick={() => decide("discard")}>
-                        <Undo2 size={16} /> Undo — restore the backup
-                      </Button>
-                    </div>
-                  ) : (
-                    <p className="text-xs text-muted">An Admin decides whether to keep it.</p>
-                  )}
-                </div>
-              )}
-
-              {selected.status === "applied" && (
-                <div className="space-y-2 rounded-lg border border-success/30 bg-success/5 p-4 text-sm">
-                  <div className="flex items-center gap-2 font-semibold text-success">
-                    <CheckCircle2 size={16} /> Kept on the staging site
+              {/* AI */}
+              <div className="flex gap-2">
+                <span className="mt-1 grid h-7 w-7 shrink-0 place-items-center rounded-full bg-primary-soft text-primary">
+                  <Bot size={15} />
+                </span>
+                <div className="min-w-0 max-w-[90%] flex-1 space-y-3 rounded-2xl rounded-tl-sm border border-border bg-surface px-4 py-3 text-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <Badge tone={STATUS[m.status]?.tone ?? "neutral"}>{STATUS[m.status]?.label ?? m.status}</Badge>
+                    <span className="text-[10px] text-muted">
+                      {m.kind === "design" ? "Design" : "Staging site"}
+                      {m.usage && ` · ${m.usage}`}
+                    </span>
                   </div>
-                  {selected.summary && <p>{selected.summary}</p>}
-                  {projectStatus === "live" && live ? (
-                    live.sameAsStaging || published ? (
-                      <p className="text-xs text-muted">{published ? "Publishing to the live site… it takes about a minute." : "The live site already has this version."}</p>
-                    ) : (
-                      <div className="flex flex-wrap items-center gap-3 pt-1">
-                        <span className="text-xs text-muted">The live site doesn&apos;t have it yet.</span>
-                        {canEdit && (
-                          <Button size="sm" disabled={busy} onClick={publish}>
-                            <Send size={14} /> Publish to live
-                          </Button>
-                        )}
-                      </div>
-                    )
-                  ) : (
-                    <p className="text-xs text-muted">The site isn&apos;t live yet — this change goes live when you launch it from the project page.</p>
-                  )}
-                </div>
-              )}
-              {selected.status === "discarded" && <p className="rounded-lg bg-background px-3 py-2 text-sm text-muted">Undone — the staging site was restored from the backup.</p>}
-              {selected.error && <p className="rounded-lg bg-danger/5 p-3 text-sm text-danger">{selected.error}</p>}
-              {selected.status !== "awaiting_approval" && selected.status !== "applied" && selected.summary && <p className="text-sm">{selected.summary}</p>}
 
-              {selected.changes.length > 0 && (
-                <div>
-                  <div className="mb-2 text-sm font-semibold">What changed ({selected.changes.length})</div>
-                  <ul className="divide-y divide-border overflow-hidden rounded-lg border border-border text-sm">
-                    {selected.changes.slice(0, 40).map((c, i) => {
-                      const f = friendly(c.label);
-                      return (
-                        <li key={i} className="space-y-1 px-3 py-2.5">
-                          <div className="text-xs text-muted">
-                            {f.where && <span className="font-medium text-foreground">{f.where}</span>}
-                            {f.where && " · "}
-                            {f.what}
-                          </div>
-                          <div className="grid gap-1 sm:grid-cols-2 sm:gap-3">
-                            <div className="break-words text-muted line-through decoration-danger/50">{show(c.before)}</div>
-                            <div className="break-words text-success">
-                              {typeof c.after === "string" && /^#[0-9a-f]{6}$/i.test(c.after) && <span className="mr-1 inline-block h-3 w-3 rounded align-middle" style={{ background: c.after }} />}
-                              {show(c.after)}
+                  {(m.status === "planning" || m.status === "working") && (
+                    <p className="flex items-center gap-2 text-primary">
+                      <Loader2 size={14} className="animate-spin" />
+                      {m.status === "planning" ? "Working out what to change…" : m.kind === "design" ? "Editing the design…" : "Taking a backup and editing the staging site…"}
+                    </p>
+                  )}
+                  {m.summary && <p>{m.summary}</p>}
+                  {m.error && <p className="flex gap-1.5 text-danger"><XCircle size={15} className="mt-0.5 shrink-0" /> {m.error}</p>}
+
+                  {m.changes.length > 0 && (
+                    <details open={isLast} className="rounded-lg border border-border">
+                      <summary className="cursor-pointer px-3 py-2 text-xs font-medium">What changed ({m.changes.length})</summary>
+                      <ul className="divide-y divide-border border-t border-border">
+                        {m.changes.slice(0, 30).map((c, i) => {
+                          const f = friendly(c.label);
+                          return (
+                            <li key={i} className="space-y-1 px-3 py-2">
+                              <div className="text-xs text-muted">
+                                {f.where && <span className="font-medium text-foreground">{f.where} · </span>}
+                                {f.what}
+                              </div>
+                              <div className="grid gap-1 text-xs sm:grid-cols-2 sm:gap-3">
+                                <div className="break-words text-muted line-through decoration-danger/50">{show(c.before)}</div>
+                                <div className="break-words text-success">
+                                  {typeof c.after === "string" && /^#[0-9a-f]{6}$/i.test(c.after) && <span className="mr-1 inline-block h-3 w-3 rounded align-middle" style={{ background: c.after }} />}
+                                  {show(c.after)}
+                                </div>
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </details>
+                  )}
+
+                  {m.shots.some((s) => s.after) && (
+                    <details className="rounded-lg border border-border">
+                      <summary className="cursor-pointer px-3 py-2 text-xs font-medium">Before / after screenshots</summary>
+                      <div className="space-y-3 border-t border-border p-3">
+                        {m.shots.map((s) => (
+                          <div key={s.page}>
+                            <div className="mb-1 text-xs capitalize text-muted">{s.page} page</div>
+                            <div className="grid grid-cols-2 gap-2">
+                              {(["before", "after"] as const).map((k) =>
+                                s[k] ? (
+                                  <a key={k} href={s[k]} target="_blank" rel="noreferrer">
+                                    <div className="mb-0.5 text-[10px] text-muted">{k === "before" ? "Before" : "After"}</div>
+                                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                                    <img src={s[k]} alt={`${s.page} ${k}`} className="max-h-64 w-full rounded border border-border object-cover object-top" />
+                                  </a>
+                                ) : (
+                                  <div key={k} />
+                                ),
+                              )}
                             </div>
                           </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-              )}
-
-              {selected.shots.length > 0 && (
-                <div>
-                  <div className="mb-2 text-sm font-semibold">Before / after</div>
-                  <div className="space-y-4">
-                    {selected.shots.map((s) => (
-                      <div key={s.page}>
-                        <div className="mb-1 text-xs font-medium capitalize text-muted">{s.page} page · desktop</div>
-                        <div className="grid grid-cols-2 gap-3">
-                          {(["before", "after"] as const).map((k) =>
-                            s[k] ? (
-                              <a key={k} href={s[k]} target="_blank" rel="noreferrer" className="block">
-                                <div className="mb-1 text-xs text-muted">{k === "before" ? "Before" : "After"}</div>
-                                {/* eslint-disable-next-line @next/next/no-img-element */}
-                                <img src={s[k]} alt={`${s.page} ${k}`} className="max-h-96 w-full rounded border border-border object-cover object-top" />
-                              </a>
-                            ) : (
-                              <div key={k} className="grid h-24 place-items-center rounded border border-dashed border-border text-xs text-muted">
-                                {k === "after" && running ? "Waiting…" : "—"}
-                              </div>
-                            ),
-                          )}
-                        </div>
+                        ))}
                       </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {(selected.plan.length > 0 || actions.length > 0) && (
-                <details className="text-sm">
-                  <summary className="cursor-pointer text-xs text-muted">How the AI did it (plan and log)</summary>
-                  <ol className="mt-3 space-y-2">
-                    {selected.plan.map((o, i) => (
-                      <li key={i} className="flex gap-2">
-                        {o.result === "done" ? <CheckCircle2 size={16} className="mt-0.5 shrink-0 text-success" /> : o.result === "failed" ? <XCircle size={16} className="mt-0.5 shrink-0 text-danger" /> : <Circle size={16} className="mt-0.5 shrink-0 text-muted" />}
-                        <div>
-                          <span className="font-medium">{OP_LABEL[o.op] ?? o.op}</span>
-                          {o.page && <span className="text-muted"> · {o.page}</span>}
-                          <div className="text-muted">{o.instruction}</div>
-                          {o.note && <div className={cn("text-xs", o.result === "failed" ? "text-danger" : "text-muted")}>{o.note}</div>}
-                        </div>
-                      </li>
-                    ))}
-                  </ol>
-                  {actions.length > 0 && (
-                    <ol className="mt-3 space-y-1 font-mono text-xs">
-                      {actions.map((a) => (
-                        <li key={a.seq} className={a.ok ? "text-muted" : "text-danger"}>
-                          #{a.seq} {a.tool} {a.ms !== null && `· ${a.ms}ms`} · {a.output}
-                        </li>
-                      ))}
-                    </ol>
+                    </details>
                   )}
-                </details>
-              )}
-            </Card>
-          )}
 
-          {composer}
-          {canEdit && active && <p className="text-center text-xs text-muted">You can ask for another change once this one is kept or undone.</p>}
-        </div>
+                  {/* Actions */}
+                  {m.kind === "site" && m.status === "awaiting_approval" && (
+                    <div className="space-y-2 border-t border-border pt-3">
+                      <p className="text-xs text-muted">
+                        It&apos;s on the staging site now.{" "}
+                        {stagingUrl && (
+                          <a href={stagingUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-primary hover:underline">
+                            Open staging <ExternalLink size={11} />
+                          </a>
+                        )}{" "}
+                        Sending another message keeps it.
+                      </p>
+                      {canEdit && (
+                        <div className="flex flex-wrap gap-2">
+                          <Button size="sm" disabled={busy} onClick={() => act(() => decideAgent(projectId, m.id, "approve"))}>
+                            <Check size={14} /> Keep
+                          </Button>
+                          <Button size="sm" variant="secondary" disabled={busy} onClick={() => act(() => decideAgent(projectId, m.id, "discard"))}>
+                            <Undo2 size={14} /> Undo
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {m.kind === "site" && m.status === "applied" && isLast && (
+                    <div className="space-y-2 border-t border-border pt-3 text-xs">
+                      <p className="flex items-center gap-1.5 font-medium text-success">
+                        <CheckCircle2 size={14} /> Kept on the staging site.
+                      </p>
+                      {projectStatus === "live" && live ? (
+                        live.sameAsStaging || published ? (
+                          <p className="text-muted">{published ? "Publishing to the live site… about a minute." : "The live site already has this version."}</p>
+                        ) : (
+                          canEdit && (
+                            <Button size="sm" disabled={busy} onClick={() => act(() => publishToLive(projectId), () => setPublished(true))}>
+                              <Send size={14} /> Publish to live
+                            </Button>
+                          )
+                        )
+                      ) : (
+                        <p className="text-muted">The site isn&apos;t live yet — changes go live when you launch it.</p>
+                      )}
+                    </div>
+                  )}
+                  {m.kind === "design" && m.status === "applied" && (
+                    <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
+                      <Link href={`/preview/${projectId}`} className="inline-flex items-center gap-1 rounded-lg bg-primary-soft px-3 py-1.5 text-xs font-medium text-primary hover:bg-primary/15">
+                        <Eye size={13} /> View the design
+                      </Link>
+                      {m.resultDesignId === currentDesignId && (
+                        <Button size="sm" variant="ghost" disabled={busy} onClick={() => act(() => undoDesignChat(projectId, m.id))}>
+                          <Undo2 size={13} /> Undo
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                  {m.status === "discarded" && <p className="text-xs text-muted">{m.kind === "design" ? "Undone — the previous design version is back." : "Undone — staging was restored from the backup."}</p>}
+                </div>
+              </div>
+            </div>
+          );
+        })}
+        <div ref={bottom} />
+      </div>
 
-        <Card className="h-fit p-5">
-          <h3 className="mb-3 font-semibold">Earlier changes</h3>
-          {sessions.length === 0 && <p className="text-sm text-muted">No AI changes yet.</p>}
-          <ul className="space-y-2 text-sm">
-            {sessions.map((s) => (
-              <li key={s.id}>
-                <Link href={`/admin/projects/${projectId}/agent?s=${s.id}`} className={cn("block rounded-lg border p-2.5 hover:bg-background", s.id === selected?.id ? "border-primary" : "border-border")}>
-                  <div className="line-clamp-2">{s.request}</div>
-                  <div className="mt-1 flex items-center justify-between gap-2 text-xs text-muted">
-                    <span>{timeAgo(s.createdAt)}</span>
-                    <Badge tone={STATUS[s.status]?.tone ?? "neutral"}>{STATUS[s.status]?.label ?? s.status}</Badge>
-                  </div>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </Card>
+      {/* Composer (sticks to the bottom of the window) */}
+      <div className="sticky bottom-0 -mx-4 border-t border-border bg-background/95 px-4 pb-4 pt-3 backdrop-blur">
+        {error && <p role="alert" className="mb-2 rounded-lg border border-danger/30 bg-danger/5 px-3 py-2 text-sm text-danger">{error}</p>}
+        {blocked ? (
+          <p className="rounded-lg bg-surface px-3 py-3 text-sm text-muted">{blocked}</p>
+        ) : (
+          <>
+            {messages.length === 0 && stage !== "none" && (
+              <div className="mb-2 flex flex-wrap gap-1.5">
+                {EXAMPLES[stage].map((ex) => (
+                  <button key={ex} type="button" onClick={() => setText(ex)} className="cursor-pointer rounded-full border border-border bg-surface px-3 py-1 text-xs text-muted hover:text-foreground">
+                    {ex}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="flex items-end gap-2 rounded-xl border border-border bg-surface p-2 focus-within:border-primary">
+              <textarea
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    if (!busy && !running && text.trim().length >= 3) send();
+                  }
+                }}
+                rows={Math.min(8, Math.max(2, text.split("\n").length))}
+                placeholder={running ? "The AI is working on your last message…" : "Describe a change, or paste the client's email…"}
+                disabled={busy || running}
+                className="max-h-56 min-h-[44px] flex-1 resize-none bg-transparent px-2 py-1.5 text-sm outline-none"
+              />
+              <Button disabled={busy || running || text.trim().length < 3} onClick={send} aria-label="Send">
+                {busy ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
+              </Button>
+            </div>
+            <p className="mt-1.5 text-[11px] text-muted">
+              Enter to send · Shift+Enter for a new line ·{" "}
+              {stage === "design" ? "each message makes a new design version" : waiting ? "sending keeps the change above" : "a backup is taken first; only staging changes"}
+            </p>
+          </>
+        )}
       </div>
     </div>
-  );
-}
-
-/** The flow in four steps; the current one is highlighted. */
-function Steps({ step }: { step: number }) {
-  const items = ["Describe the change", "AI edits staging (backup first)", "You check: keep or undo", "Publish to live"];
-  return (
-    <ol className="grid gap-2 sm:grid-cols-4">
-      {items.map((t, i) => {
-        const n = i + 1;
-        const done = n < step;
-        const now = n === step;
-        return (
-          <li key={t} className={cn("flex items-center gap-2 rounded-lg border px-3 py-2 text-xs", now ? "border-primary bg-primary-soft font-medium text-primary" : done ? "border-success/30 text-success" : "border-border text-muted")}>
-            <span className={cn("grid h-5 w-5 shrink-0 place-items-center rounded-full text-[10px] font-semibold", now ? "bg-primary text-white" : done ? "bg-success text-white" : "bg-background")}>
-              {done ? <Check size={11} /> : n}
-            </span>
-            {t}
-          </li>
-        );
-      })}
-    </ol>
   );
 }

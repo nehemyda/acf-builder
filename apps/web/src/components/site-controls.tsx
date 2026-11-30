@@ -122,7 +122,7 @@ export function SiteControls({ projectId, status, admin, failure, placeholders, 
 
       {admin && ["qa_failed", "ready_for_launch", "live"].includes(status) && (
         <a href={`/admin/projects/${projectId}/agent`} className="flex items-center justify-center gap-2 rounded-lg bg-primary-soft px-3 py-2 text-sm font-medium text-primary hover:bg-primary/15">
-          ✨ Edit site with AI
+          ✨ Chat with AI to change the site
         </a>
       )}
       {admin && ["qa_failed", "ready_for_launch", "live"].includes(status) && (
