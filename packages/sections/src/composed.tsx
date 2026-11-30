@@ -102,7 +102,7 @@ function NodeView({ n, w }: { n: ComposedNode; w: Walk }): ReactNode {
           className={cx(
             CC.grid.base,
             n.cols ? CC.grid.cols[String(Math.min(6, Math.max(1, n.cols))) as keyof typeof CC.grid.cols] : CC.grid.twelve,
-            CC.gap[n.gap ?? "lg"],
+            n.cols ? CC.gap[n.gap ?? "lg"] : CC.gridGap[n.gap ?? "lg"],
             n.align && CC.grid.alignItems[n.align],
             box(n),
             place,

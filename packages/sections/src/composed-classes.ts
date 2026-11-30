@@ -88,6 +88,19 @@ export const CC = {
     lg: "gap-8 md:gap-12",
     xl: "gap-10 md:gap-20",
   },
+  /**
+   * Gaps for 12-column grids. Eleven column gaps at the desktop size don't fit a tablet
+   * (11 × 80px > 689px) and the columns collapse to 0 and spill out of the frame, so the
+   * column gap grows with the screen; from xl (1280px) it is the same as `gap`.
+   */
+  gridGap: {
+    none: "gap-0",
+    xs: "gap-2",
+    sm: "gap-4",
+    md: "gap-6 md:gap-x-4 lg:gap-x-6",
+    lg: "gap-8 md:gap-x-5 md:gap-y-12 lg:gap-x-8 xl:gap-12",
+    xl: "gap-10 md:gap-x-5 md:gap-y-20 lg:gap-x-10 xl:gap-20",
+  },
   pad: {
     none: "p-0",
     xs: "p-3",
@@ -291,7 +304,7 @@ export const CC = {
     outline: "text-transparent [-webkit-text-stroke:1.5px_var(--s-line)]",
   },
   marquee: {
-    base: "group relative flex min-w-0 overflow-hidden [mask-image:linear-gradient(90deg,transparent,#000_8%,#000_92%,transparent)]",
+    base: "group relative flex w-full min-w-0 self-stretch overflow-hidden [mask-image:linear-gradient(90deg,transparent,#000_8%,#000_92%,transparent)]",
     track: "flex shrink-0 items-center gap-12 pr-12 motion-safe:animate-[acfb-marquee_38s_linear_infinite] group-hover:[animation-play-state:paused]",
     item: "shrink-0 whitespace-nowrap font-(family-name:--font-heading) text-[clamp(1.75rem,4vw,3.5rem)] leading-none",
     outline: "text-transparent [-webkit-text-stroke:1px_var(--s-fg)]",

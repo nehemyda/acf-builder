@@ -155,7 +155,7 @@ function acfb_render_node(array $n, array $w): void {
             return;
         case 'grid':
             $cols = !empty($n['cols']) ? $cc['grid']['cols'][(string) max(1, min(6, (int) $n['cols']))] : $cc['grid']['twelve'];
-            echo '<div' . $id . ' class="' . esc_attr(acfb_cx($cc['grid']['base'], $cols, $cc['gap'][$n['gap'] ?? 'lg'], $align ? $cc['grid']['alignItems'][$align] : '', acfb_box($n), $place)) . '"' . $m . '>';
+            echo '<div' . $id . ' class="' . esc_attr(acfb_cx($cc['grid']['base'], $cols, !empty($n['cols']) ? $cc['gap'][$n['gap'] ?? 'lg'] : $cc['gridGap'][$n['gap'] ?? 'lg'], $align ? $cc['grid']['alignItems'][$align] : '', acfb_box($n), $place)) . '"' . $m . '>';
             acfb_render_children($n['id'], $w);
             echo '</div>';
             return;
