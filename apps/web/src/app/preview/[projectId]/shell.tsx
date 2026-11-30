@@ -7,7 +7,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle, Camera, Check, ChevronRight, PanelRightClose, PanelRightOpen, CheckCircle2, ChevronLeft, Circle, Copy, Eraser, FileText, Flag, Hammer, Highlighter, Link2, Loader2, Monitor, MessageSquarePlus, Paperclip, Pencil, PenLine, RefreshCw, Send, Smile, Trash2, Undo, X,
-  Ellipsis, History, Smartphone, Sparkles, Tablet, Undo2, UserRound, Wand2,
+  EllipsisVertical, History, Smartphone, Sparkles, Tablet, Undo2, UserRound, Wand2,
 } from "lucide-react";
 import { DEVICE_LABELS, deviceForViewport, isAdmin, isStaff, STATUS_LABELS, type Device, type ProjectStatus, type Role } from "@acfb/shared";
 import type { AiUsage, CommentAttachment, CommentDrawing, DesignIssue } from "@acfb/db/schema";
@@ -1045,7 +1045,7 @@ export function PreviewShell({ project, viewer, design, versions, comments, appl
                 onClick={() => setMenu((m) => !m)}
                 className={cn("cursor-pointer rounded-md px-3 py-2.5 text-muted hover:text-foreground", menu && "text-foreground")}
               >
-                <Ellipsis size={16} />
+                <EllipsisVertical size={16} />
               </button>
               {menu && (
                 <div role="menu" className="absolute right-1 top-full z-30 mt-1 w-52 rounded-lg border border-border bg-surface p-1 text-sm shadow-lg">
