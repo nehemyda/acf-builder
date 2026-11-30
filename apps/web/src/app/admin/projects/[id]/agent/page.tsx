@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ChevronLeft } from "lucide-react";
-import { agentSessions, db, desc, eq, siteEnvironments, sites, user } from "@acfb/db";
+import { agentActions, agentSessions, and, db, desc, eq, inArray, siteEnvironments, sites, user } from "@acfb/db";
 import { isAdmin, type ProjectStatus } from "@acfb/shared";
 import { PageHeader, StatusBadge } from "@/components/ui";
 import { getAccessibleProject, requireStaff } from "@/lib/session";
@@ -31,6 +31,17 @@ export default async function AgentPage({ params }: PageProps<"/admin/projects/[
   const envs = site ? await db.query.siteEnvironments.findMany({ where: eq(siteEnvironments.siteId, site.id) }) : [];
   const staging = envs.find((e) => e.name === "staging");
   const live = envs.find((e) => e.name === "live");
+  // The WordPress-edit check each site chat ran before planning (agentSyncStep → agent_actions "wp.sync").
+  const syncs = rows.length
+    ? await db
+        .select({ sessionId: agentActions.sessionId, output: agentActions.output })
+        .from(agentActions)
+        .where(and(inArray(agentActions.sessionId, rows.map((r) => r.s.id)), eq(agentActions.tool, "wp.sync")))
+    : [];
+  const syncOf = (id: string) => {
+    const o = syncs.find((x) => x.sessionId === id)?.output as { changes?: string[]; warnings?: string[] } | undefined;
+    return o ? { changes: o.changes ?? [], warnings: o.warnings ?? [] } : null;
+  };
   const file = (key?: string) => (key ? `/api/projects/${p.id}/files?key=${encodeURIComponent(key)}` : undefined);
 
   const view = (r: (typeof rows)[number]): SessionView => ({
@@ -47,6 +58,7 @@ export default async function AgentPage({ params }: PageProps<"/admin/projects/[
     usage: r.s.aiUsage ? `${r.s.aiUsage.calls} AI calls · ${Math.round(((r.s.aiUsage.inputTokens ?? 0) + (r.s.aiUsage.outputTokens ?? 0)) / 1000)}k tokens` : null,
     shots: Object.entries(r.s.screenshots ?? {}).map(([page, v]) => ({ page, before: file(v.before), after: file(v.after) })),
     resultDesignId: r.s.resultDesignId,
+    wpSync: syncOf(r.s.id),
   });
 
   return (

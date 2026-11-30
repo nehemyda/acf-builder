@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Bot, Check, CheckCircle2, ExternalLink, Eye, Loader2, Send, Undo2, XCircle } from "lucide-react";
+import { Bot, Check, CheckCircle2, ExternalLink, Eye, Loader2, RefreshCw, Send, Undo2, XCircle } from "lucide-react";
 import type { ProjectStatus } from "@acfb/shared";
 import { decideAgent, sendChatMessage, undoDesignChat } from "@/app/admin/agent-actions";
 import { publishToLive } from "@/app/admin/site-actions";
@@ -26,6 +26,8 @@ export interface SessionView {
   usage: string | null;
   shots: { page: string; before?: string; after?: string }[];
   resultDesignId: string | null;
+  /** Site chats: the check for edits made directly in WordPress, done before the AI starts. */
+  wpSync: { changes: string[]; warnings: string[] } | null;
 }
 
 const EXAMPLES: Record<"design" | "site", string[]> = {
@@ -167,7 +169,18 @@ export function AgentChat({
                   {(m.status === "planning" || m.status === "working") && (
                     <p className="flex items-center gap-2 text-primary">
                       <Loader2 size={14} className="animate-spin" />
-                      {m.status === "planning" ? "Working out what to change…" : m.kind === "design" ? "Editing the design…" : "Taking a backup and editing the staging site…"}
+                      {m.status === "planning" ? (m.kind === "site" ? "Checking WordPress for direct edits, then working out what to change…" : "Working out what to change…") : m.kind === "design" ? "Editing the design…" : "Taking a backup and editing the staging site…"}
+                    </p>
+                  )}
+                  {m.wpSync && (
+                    <p className="flex items-start gap-1.5 text-xs text-muted">
+                      <RefreshCw size={12} className="mt-0.5 shrink-0" />
+                      <span>
+                        {m.wpSync.changes.length
+                          ? `Checked WordPress first and kept ${m.wpSync.changes.length} edit${m.wpSync.changes.length === 1 ? "" : "s"} made there: ${m.wpSync.changes.slice(0, 4).join("; ")}${m.wpSync.changes.length > 4 ? "…" : ""}`
+                          : "Checked WordPress first — no direct edits to merge."}
+                        {m.wpSync.warnings.length > 0 && <span className="block text-warning">{m.wpSync.warnings.join(" ")}</span>}
+                      </span>
                     </p>
                   )}
                   {m.summary && <p>{m.summary}</p>}
