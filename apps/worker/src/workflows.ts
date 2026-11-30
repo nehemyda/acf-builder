@@ -399,8 +399,11 @@ export async function liveLockWorkflow(input: { projectId: string; minutes: numb
 }
 
 /** When staging was last changed in wp-admin (for "is there anything to publish?"). */
-export async function stagingChangedWorkflow({ projectId }: { projectId: string }): Promise<{ changedAt: number }> {
-  return login.stagingChangedAt({ projectId });
+export async function stagingChangedWorkflow({ projectId }: { projectId: string }): Promise<{ changedAt: number; edits: string[] }> {
+  const { changedAt } = await login.stagingChangedAt({ projectId });
+  // What those edits are (page text / photos), for the "What will be published" list.
+  const edits = changedAt ? await login.previewStagingEdits({ projectId }).catch(() => [] as string[]) : [];
+  return { changedAt, edits };
 }
 
 /** Puts the login + lock mu-plugins on every environment (sites built before the lock existed). */
@@ -523,10 +526,10 @@ export async function publishSiteWorkflow({ projectId, actorId }: { projectId: s
         await site.smokeCheck({ envId: stagingId });
       }
     }
-    await site.promoteToLive({ projectId });
+    const promoted = await site.promoteToLive({ projectId });
     await site.smokeCheck({ envId: liveId });
     await site.takeSnapshot({ envId: liveId, reason: "published", actorId, note: "Published from staging" });
-    await site.auditSite({ projectId, action: "site.published", actorId });
+    await site.auditSite({ projectId, action: "site.published", actorId, after: { files: promoted.files } });
     return { ok: true, envId: liveId };
   } catch (e) {
     const error = errText(e);

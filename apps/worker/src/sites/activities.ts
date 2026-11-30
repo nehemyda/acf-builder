@@ -556,55 +556,106 @@ async function stagingAndLive(projectId: string) {
 }
 
 /**
- * Copies staging → live: database (URLs rewritten), wp-content (theme, plugins,
- * uploads), ACF license; then opens live to search engines. Live must be provisioned.
+ * Copies staging → live: the database (loaded beside live, prepared, then swapped in atomically)
+ * and only the changed wp-content files; ACF license; opens live to search engines. Live must be provisioned.
  */
-export async function promoteToLive({ projectId }: { projectId: string }): Promise<{ designId: string | null }> {
+export async function promoteToLive({ projectId }: { projectId: string }): Promise<{ designId: string | null; files: { copied: number; removed: number } }> {
   const { staging, live } = await stagingAndLive(projectId);
-  const tmp = path.join(os.tmpdir(), `acfb-promote-${randomUUID()}`);
-  mkdirSync(tmp, { recursive: true });
-  try {
-    await setStep(live.id, "Copying database from staging");
-    const { stdout: dump } = await docker(["exec", "-e", `MYSQL_PWD=${ROOT_PW()}`, MARIADB, "mariadb-dump", "-uroot", "--single-transaction", "--routines", staging.dbName], { secrets: [ROOT_PW()] });
-    const q = live.dbName.replace(/[^a-zA-Z0-9_]/g, "");
-    await mariadb(`DROP DATABASE IF EXISTS \`${q}\`; CREATE DATABASE \`${q}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;`);
-    await docker(["exec", "-i", "-e", `MYSQL_PWD=${ROOT_PW()}`, MARIADB, "mariadb", "-uroot", q], { input: dump, secrets: [ROOT_PW()] });
+  // 1. Database: load staging's into a side database ("<live>_next") and prepare it there, while
+  //    live keeps serving the old one. Only the final swap touches live (one atomic RENAME).
+  const q = live.dbName.replace(/[^a-zA-Z0-9_]/g, "");
+  const next = `${q}_next`.slice(0, 64);
+  const old = `${q}_old`.slice(0, 64);
+  const user = live.dbUser.replace(/[^a-zA-Z0-9_]/g, "");
+  await setStep(live.id, "Copying database from staging");
+  const { stdout: dump } = await docker(["exec", "-e", `MYSQL_PWD=${ROOT_PW()}`, MARIADB, "mariadb-dump", "-uroot", "--single-transaction", "--routines", staging.dbName], { secrets: [ROOT_PW()], timeoutMs: 900_000 });
+  await mariadb(`DROP DATABASE IF EXISTS \`${next}\`; CREATE DATABASE \`${next}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; GRANT ALL PRIVILEGES ON \`${next}\`.* TO '${user}'@'%'; FLUSH PRIVILEGES;`);
+  await docker(["exec", "-i", "-e", `MYSQL_PWD=${ROOT_PW()}`, MARIADB, "mariadb", "-uroot", next], { input: dump, secrets: [ROOT_PW()], timeoutMs: 900_000 });
 
-    await setStep(live.id, "Copying theme, plugins and media");
-    await docker(["cp", `${staging.containerName}:/var/www/html/wp-content`, path.join(tmp, "wp-content")]);
-    await docker(["exec", "-u", "root", live.containerName, "rm", "-rf", "/var/www/html/wp-content"]);
-    await docker(["cp", path.join(tmp, "wp-content"), `${live.containerName}:/var/www/html/wp-content`]);
-    await chownWpContent(live.containerName);
+  // 2. Files: only what changed (a text fix copies a few files, not every photo).
+  await setStep(live.id, "Copying changed files");
+  const files = await syncWpContent(staging.containerName, live.containerName);
 
-    await setStep(live.id, "Switching URLs to the live domain");
-    await wp(live.containerName, ["search-replace", staging.url, live.url, "--all-tables", "--skip-columns=guid", "--quiet"]);
-    await wp(live.containerName, ["search-replace", staging.host, live.host, "--all-tables", "--skip-columns=guid", "--quiet"]);
-    if (process.env.ACF_PRO_KEY) {
-      await wp(live.containerName, ["config", "set", "ACF_PRO_LICENSE", process.env.ACF_PRO_KEY, "--type=constant"], { secrets: [process.env.ACF_PRO_KEY] });
-    }
-    // The copied database carries staging's WordPress logins (and any pending one-click login
-    // links): sign everyone out of live so staging sessions never count there.
-    await setStep(live.id, "Signing out copied logins");
-    await wp(live.containerName, [
-      "eval",
-      "WP_Session_Tokens::destroy_all_for_all_users(); global $wpdb; $wpdb->query(\"DELETE FROM {$wpdb->options} WHERE option_name LIKE '\\\\_transient\\\\_%acfb\\\\_login\\\\_%'\");",
-    ]);
-    // The copied wp-content has staging's mu-plugins and the database may carry an unlock: lock live again.
-    await setStep(live.id, "Locking live wp-admin");
-    await relockLive(live);
-    await wp(live.containerName, ["option", "update", "blog_public", "1"]);
-    await wp(live.containerName, ["rewrite", "flush", "--hard"]);
-    await wp(live.containerName, ["cache", "flush"]).catch(() => undefined);
+  // 3. Prepare the new database (WP-CLI pointed at it): live URLs, sign-outs, search engines, lock.
+  await setStep(live.id, "Preparing the new version");
+  const onNext = (args: string[]) => docker(["exec", "-u", "www-data", "-e", `WORDPRESS_DB_NAME=${next}`, live.containerName, "wp", "--path=/var/www/html", ...args], { timeoutMs: 900_000 });
+  await onNext(["search-replace", staging.url, live.url, "--all-tables", "--skip-columns=guid", "--quiet"]);
+  await onNext(["search-replace", staging.host, live.host, "--all-tables", "--skip-columns=guid", "--quiet"]);
+  // The copied database carries staging's WordPress logins (and any pending one-click login
+  // links): sign everyone out so staging sessions never count on live.
+  await onNext([
+    "eval",
+    "WP_Session_Tokens::destroy_all_for_all_users(); global $wpdb; $wpdb->query(\"DELETE FROM {$wpdb->options} WHERE option_name LIKE '\\\\_transient\\\\_%acfb\\\\_login\\\\_%'\");",
+  ]);
+  await onNext(["option", "update", "blog_public", "1"]);
+  await onNext(["option", "delete", "acfb_unlock_until"]).catch(() => undefined);
 
-    await db
-      .update(siteEnvironments)
-      .set({ designId: staging.designId, wpBaseline: staging.wpBaseline, themeCommit: staging.themeCommit, media: staging.media, lastBuiltAt: new Date(), steps: [...new Set([...live.steps, "plugins", "theme", "content", "promoted"])] })
-      .where(eq(siteEnvironments.id, live.id));
-    await setStep(live.id, null);
-    return { designId: staging.designId };
-  } finally {
-    rmSync(tmp, { recursive: true, force: true });
+  // 4. Swap: live's tables move out and the new ones move in, in one atomic statement.
+  await setStep(live.id, "Switching live to the new version");
+  const tables = async (dbName: string) => {
+    const { stdout } = await docker(
+      ["exec", "-e", `MYSQL_PWD=${ROOT_PW()}`, MARIADB, "mariadb", "-uroot", "-N", "-B", "-e", `SELECT table_name FROM information_schema.tables WHERE table_schema = '${dbName}' AND table_type = 'BASE TABLE'`],
+      { secrets: [ROOT_PW()] },
+    );
+    return stdout.split("\n").map((t) => t.trim()).filter((t) => /^[A-Za-z0-9_]+$/.test(t));
+  };
+  const [liveTables, nextTables] = [await tables(q), await tables(next)];
+  if (!nextTables.length) throw new Error("The copied database is empty");
+  const moves = [...liveTables.map((t) => `\`${q}\`.\`${t}\` TO \`${old}\`.\`${t}\``), ...nextTables.map((t) => `\`${next}\`.\`${t}\` TO \`${q}\`.\`${t}\``)];
+  await mariadb(`DROP DATABASE IF EXISTS \`${old}\`; CREATE DATABASE \`${old}\`; RENAME TABLE ${moves.join(", ")}; DROP DATABASE \`${old}\`; DROP DATABASE \`${next}\`;`);
+
+  if (process.env.ACF_PRO_KEY) {
+    await wp(live.containerName, ["config", "set", "ACF_PRO_LICENSE", process.env.ACF_PRO_KEY, "--type=constant"], { secrets: [process.env.ACF_PRO_KEY] });
   }
+  // The copied wp-content has staging's mu-plugins: make sure live is locked again.
+  await setStep(live.id, "Locking live wp-admin");
+  await relockLive(live);
+  await wp(live.containerName, ["rewrite", "flush", "--hard"]);
+  await wp(live.containerName, ["cache", "flush"]).catch(() => undefined);
+
+  await db
+    .update(siteEnvironments)
+    .set({ designId: staging.designId, wpBaseline: staging.wpBaseline, themeCommit: staging.themeCommit, media: staging.media, lastBuiltAt: new Date(), steps: [...new Set([...live.steps, "plugins", "theme", "content", "promoted"])] })
+    .where(eq(siteEnvironments.id, live.id));
+  await setStep(live.id, null);
+  return { designId: staging.designId, files };
+}
+
+/** md5 of every file in wp-content (path → hash). Caches and WP's upgrade scratch space are skipped. */
+async function wpContentManifest(container: string): Promise<Map<string, string>> {
+  const { stdout } = await docker(
+    ["exec", container, "sh", "-c", "cd /var/www/html && find wp-content -type f ! -path 'wp-content/cache/*' ! -path 'wp-content/upgrade/*' -print0 | xargs -0 -r md5sum"],
+    { timeoutMs: 900_000 },
+  );
+  const out = new Map<string, string>();
+  for (const line of stdout.split("\n")) {
+    const m = /^([0-9a-f]{32}) {2}(wp-content\/.+)$/.exec(line); // names md5sum had to escape (newlines…) are skipped
+    if (m) out.set(m[2]!, m[1]!);
+  }
+  return out;
+}
+
+/**
+ * Makes live's wp-content match staging's by copying only new/changed files and deleting files
+ * staging no longer has. Unchanged photos are never copied again, so big sites publish fast.
+ */
+async function syncWpContent(from: string, to: string): Promise<{ copied: number; removed: number }> {
+  for (const c of [from, to]) if (!/^[a-z0-9_.-]+$/.test(c)) throw new Error(`Bad container name: ${c}`);
+  const [src, dst] = [await wpContentManifest(from), await wpContentManifest(to)];
+  const changed = [...src].filter(([p, h]) => dst.get(p) !== h).map(([p]) => p);
+  const removed = [...dst.keys()].filter((p) => !src.has(p));
+  if (changed.length) {
+    // tar stream straight from staging into live; the file list comes in on stdin (NUL-separated).
+    await run("bash", ["-c", `set -o pipefail; docker exec -i ${from} tar -C /var/www/html --null -T - -cf - | docker exec -i -u www-data ${to} tar -C /var/www/html -xf -`], {
+      input: changed.join("\0") + "\0",
+      timeoutMs: 1_800_000,
+    });
+  }
+  if (removed.length) {
+    await docker(["exec", "-i", "-u", "www-data", to, "sh", "-c", "cd /var/www/html && xargs -0 -r rm -f --"], { input: removed.join("\0") + "\0", timeoutMs: 600_000 });
+    await docker(["exec", "-u", "www-data", to, "sh", "-c", "cd /var/www/html && find wp-content -mindepth 2 -type d -empty -delete"]).catch(() => undefined);
+  }
+  return { copied: changed.length, removed: removed.length };
 }
 
 export async function setProjectLiveSite({ projectId, status }: { projectId: string; status: Site["status"] }) {

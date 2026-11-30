@@ -251,3 +251,22 @@ export async function syncWpEdits(input: { projectId: string; actorId?: string |
   });
   return { designId: row!.id, version, changes, warnings, editedEnvs };
 }
+
+/**
+ * Read-only: the page text / photo edits made in staging wp-admin that the next sync would merge
+ * (shown in "What will be published"). Saves nothing.
+ */
+export async function previewStagingEdits({ projectId }: { projectId: string }): Promise<string[]> {
+  const project = await db.query.projects.findFirst({ where: eq(projects.id, projectId) });
+  const site = project ? await db.query.sites.findFirst({ where: eq(sites.projectId, project.id) }) : undefined;
+  if (!project || !site) return [];
+  const env = (await db.query.siteEnvironments.findMany({ where: eq(siteEnvironments.siteId, site.id) })).find((e) => e.name === "staging");
+  if (!env?.designId || !(await isRunning(env.containerName))) return [];
+  const targetId = project.approvedDesignId ?? env.designId;
+  const target = await db.query.designs.findFirst({ where: eq(designs.id, targetId) });
+  const own = targetId === env.designId ? target : await db.query.designs.findFirst({ where: eq(designs.id, env.designId) });
+  if (!target?.spec || !own?.spec) return [];
+  const base = (env.wpBaseline as WpBaseline | null) ?? specToPayload(own.spec, env.media);
+  const r = mergeWpEdits({ base, target: target.spec, wp: await exportWp(env), media: env.media });
+  return r.changes.map((c) => c.summary).slice(0, 30);
+}

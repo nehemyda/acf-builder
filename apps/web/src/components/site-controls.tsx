@@ -9,6 +9,7 @@ import { staffTransition } from "@/app/admin/actions";
 import { Badge, Button, Card } from "@/components/ui";
 import { BuildProgress } from "@/components/build-progress";
 import type { BuildProgressInfo } from "@/lib/build-progress-types";
+import type { PendingItem } from "./site-card";
 import { cn, timeAgo } from "@/lib/utils";
 
 interface Props {
@@ -23,6 +24,8 @@ interface Props {
   deployments: { id: string; status: string; trigger: string; error: string | null; toCommit: string | null; createdAt: string }[];
   snapshots: { id: string; env: string; reason: string; note: string | null; themeCommit: string | null; sizeBytes: number | null; createdAt: string }[];
   progress: BuildProgressInfo | null;
+  /** What staging has that live doesn't (since the last publish), from the activity log. */
+  pending: PendingItem[];
 }
 
 const STEPS: [string, string][] = [
@@ -49,7 +52,7 @@ const REASON: Record<string, string> = {
 
 const fmtSize = (b: number | null) => (b ? (b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.round(b / 1e3)} KB`) : "");
 
-export function SiteControls({ projectId, status, admin, failure, placeholders, live, site, env, deployments, snapshots, progress }: Props) {
+export function SiteControls({ projectId, status, admin, failure, placeholders, live, site, env, deployments, snapshots, progress, pending }: Props) {
   const router = useRouter();
   const [busy, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -63,14 +66,17 @@ export function SiteControls({ projectId, status, admin, failure, placeholders, 
   // Edits made straight in staging wp-admin (pages, settings, plugin installs) since the last publish.
   // null = still checking, "error" = couldn't check (Publish stays available).
   const [wpEdits, setWpEdits] = useState<boolean | "error" | null>(null);
-  const checkEdits = status === "live" && Boolean(live?.sameAsStaging);
+  const [wpEditInfo, setWpEditInfo] = useState<{ at: string | null; edits: string[] }>({ at: null, edits: [] });
+  const checkEdits = status === "live" && Boolean(live);
   const liveBuilt = live?.lastBuiltAt ?? null;
   useEffect(() => {
     if (!checkEdits) return;
     let stop = false;
     const check = async () => {
       const r = await stagingHasUnpublishedEdits(projectId);
-      if (!stop) setWpEdits(r.ok ? r.changed : "error");
+      if (stop) return;
+      setWpEdits(r.ok ? r.changed : "error");
+      setWpEditInfo(r.ok ? { at: r.changedAt, edits: r.edits } : { at: null, edits: [] });
     };
     void check();
     // Back from editing staging in another tab → check again.
@@ -276,7 +282,37 @@ export function SiteControls({ projectId, status, admin, failure, placeholders, 
               {/* Publish only when staging has something live doesn't. */}
               {confirmPublish ? (
                 <>
-                  <p className="text-xs text-muted">Copy staging to live? Live is snapshotted first and restored automatically if anything fails.</p>
+                  <div className="rounded-md border border-border bg-surface p-2">
+                    <div className="mb-1 text-xs font-medium">What will be published</div>
+                    <ul className="max-h-60 space-y-1.5 overflow-y-auto text-xs">
+                      {pending.map((it, i) => (
+                        <li key={i} className={cn("flex gap-1.5", it.warn && "text-warning")}>
+                          <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-current opacity-60" />
+                          <span className="min-w-0">
+                            <span className="font-medium">{it.label}</span>
+                            {it.detail && <span className={cn("block break-words", !it.warn && "text-muted")}>{it.detail}</span>}
+                            <span className="block text-[10px] text-muted">
+                              {it.by ?? "System"} · {timeAgo(it.at)}
+                            </span>
+                          </span>
+                        </li>
+                      ))}
+                      {wpEdits === true && (
+                        <li className="flex gap-1.5">
+                          <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-current opacity-60" />
+                          <span className="min-w-0">
+                            <span className="font-medium">Edits made in staging wp-admin</span>
+                            <span className="block break-words text-muted">
+                              {wpEditInfo.edits.length ? wpEditInfo.edits.slice(0, 6).join("; ") : "Settings, plugins or media (no page text changes)."}
+                            </span>
+                            {wpEditInfo.at && <span className="block text-[10px] text-muted">Last change {timeAgo(wpEditInfo.at)}</span>}
+                          </span>
+                        </li>
+                      )}
+                      {pending.length === 0 && wpEdits !== true && <li className="text-muted">Nothing recorded since the last publish{wpEdits === null ? " (still checking staging…)" : ""}.</li>}
+                    </ul>
+                  </div>
+                  <p className="text-xs text-muted">Only changed files are copied; the database is swapped in at once. Live is backed up first and restored automatically if anything fails.</p>
                   <div className="flex gap-2">
                     <Button size="sm" disabled={busy || working} onClick={() => run(() => publishToLive(projectId), () => setConfirmPublish(false))}>
                       <Send size={14} /> Publish
