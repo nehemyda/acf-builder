@@ -305,6 +305,8 @@ export function diffSpecs(a: DesignSpec, b: DesignSpec): SpecChange[] {
   const walk = (x: unknown, y: unknown, path: string, label: string) => {
     if (JSON.stringify(x) === JSON.stringify(y)) return;
     if (leaf(x) || leaf(y) || Array.isArray(x) !== Array.isArray(y)) {
+      // The same colour written in another case (#2A1C14 vs #2a1c14) isn't a change.
+      if (typeof x === "string" && typeof y === "string" && /^#[0-9a-f]{3,8}$/i.test(x) && x.toLowerCase() === y.toLowerCase()) return;
       out.push({ path, label, before: x ?? null, after: y ?? null });
       return;
     }
