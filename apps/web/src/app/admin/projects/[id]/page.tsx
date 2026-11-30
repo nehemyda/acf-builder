@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { ChevronLeft, Pencil } from "lucide-react";
 import { clients, db, eq } from "@acfb/db";
 import { buildFormTemplate, computeCompleteness, getIndustry, type Answers } from "@acfb/industries";
-import { isAdmin } from "@acfb/shared";
+import { isAdmin, type ProjectStatus } from "@acfb/shared";
 import { AnswersView } from "@/components/cc-form/answers-view";
 import { DesignCard } from "@/components/design-card";
 import { SiteCard } from "@/components/site-card";
@@ -17,6 +17,9 @@ import { getAccessibleProject, requireStaff } from "@/lib/session";
 import { ProjectActions, ReviewWorkspace } from "./review";
 import { ApplyContentChanges } from "@/components/apply-content";
 import { pendingContentChanges, SITE_STAGE } from "@/lib/content-changes";
+
+/** Past the design approval: the client-approval switch no longer does anything, so it's hidden. */
+const SITE_BUILT: ProjectStatus[] = ["provisioning", "building", "build_failed", "qa", "qa_failed", "ready_for_launch", "launching", "live"];
 
 export default async function AdminProject({ params }: PageProps<"/admin/projects/[id]">) {
   const u = await requireStaff();
@@ -91,7 +94,7 @@ export default async function AdminProject({ params }: PageProps<"/admin/project
         <div className="space-y-4 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:self-start lg:overflow-y-auto lg:pb-2">
 
           <ProjectActions projectId={p.id} status={p.status} role={u.role} />
-          <ProjectApprovalToggle projectId={p.id} value={p.requireClientApproval} agencyDefault={(await agencySettings(p.organizationId)).requireClientApproval} canEdit={isAdmin(u.role)} />
+          {!SITE_BUILT.includes(p.status) && <ProjectApprovalToggle projectId={p.id} value={p.requireClientApproval} agencyDefault={(await agencySettings(p.organizationId)).requireClientApproval} canEdit={isAdmin(u.role)} />}
           <SiteCard project={p} role={u.role} />
           <DesignCard project={p} audience="staff" />
           <UsageCard projectId={p.id} />

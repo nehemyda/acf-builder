@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { Camera, CheckCircle2, LogIn, Copy, ExternalLink, Eye, Globe, History, Loader2, RefreshCw, Rocket, RotateCcw, Send, XCircle } from "lucide-react";
+import { Camera, CheckCircle2, ChevronRight, LogIn, Copy, ExternalLink, Eye, Globe, History, Loader2, RefreshCw, Rocket, RotateCcw, Send, XCircle } from "lucide-react";
 import type { ProjectStatus } from "@acfb/shared";
 import { publishToLive, pullWordPressEdits, wpAdminLoginLink, restoreSiteSnapshot, revealWpPassword, takeManualSnapshot } from "@/app/admin/site-actions";
 import { staffTransition } from "@/app/admin/actions";
@@ -57,6 +57,7 @@ export function SiteControls({ projectId, status, admin, failure, placeholders, 
   const [confirmRestore, setConfirmRestore] = useState<string | null>(null);
   const [confirmLaunch, setConfirmLaunch] = useState(false);
   const [confirmPublish, setConfirmPublish] = useState(false);
+  const [allSnaps, setAllSnaps] = useState(false);
   const working = status === "provisioning" || status === "building" || status === "launching" || Boolean(env?.currentStep) || Boolean(live?.currentStep);
 
   useEffect(() => {
@@ -125,25 +126,6 @@ export function SiteControls({ projectId, status, admin, failure, placeholders, 
           ✨ Chat with AI to change the site
         </a>
       )}
-      {admin && ["qa_failed", "ready_for_launch", "live"].includes(status) && (
-        <div className="rounded-lg border border-border p-3 text-xs text-muted">
-          <p>
-            Edits made in WP admin are kept: they&apos;re merged into the design before every AI edit, rebuild and publish.
-          </p>
-          <button
-            className="mt-1.5 cursor-pointer font-medium text-primary hover:underline disabled:opacity-50"
-            disabled={busy || working}
-            onClick={() => run(() => pullWordPressEdits(projectId))}
-          >
-            Pull edits from WordPress now
-          </button>
-        </div>
-      )}
-      {["qa", "qa_failed", "ready_for_launch", "launching", "live"].includes(status) && (
-        <a href={`/admin/projects/${projectId}/qa`} className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline">
-          {status === "qa" ? "QA running — view report" : status === "qa_failed" ? "QA failed — view report" : "View QA report"} →
-        </a>
-      )}
 
       {admin && (status === "qa" || status === "qa_failed") && (
         <Button size="sm" variant="secondary" disabled={busy || working} onClick={() => run(() => staffTransition({ projectId, to: "building" }))}>
@@ -181,90 +163,121 @@ export function SiteControls({ projectId, status, admin, failure, placeholders, 
         </div>
       )}
 
-      {live && (
-        <div className="space-y-2 rounded-lg border border-border p-3 text-sm">
-          <div className="flex items-center justify-between">
-            <div>
-              <div className="text-xs text-muted">Live</div>
-              <a href={live.url} target="_blank" rel="noreferrer" className="flex items-center gap-1 break-all font-medium text-primary hover:underline">
-                {live.url.replace(/^https?:\/\//, "")} <ExternalLink size={12} />
-              </a>
+      {/* Environments: same layout for live and staging. */}
+      {(live || (site && env)) && (
+        <div className="divide-y divide-border rounded-lg border border-border">
+          {live && (
+            <EnvRow
+              label="Live"
+              tone="success"
+              url={live.url}
+              built={live.lastBuiltAt}
+              login={admin ? <WpLoginButton projectId={projectId} envName="live" onError={setError} /> : null}
+            />
+          )}
+          {site && env && (
+            <EnvRow
+              label="Staging"
+              tone="neutral"
+              url={env.url}
+              built={env.lastBuiltAt}
+              login={admin ? <WpLoginButton projectId={projectId} envName="staging" onError={setError} /> : null}
+            />
+          )}
+          {admin && live && status === "live" && (
+            <div className="space-y-2 bg-background/60 p-3">
+              {confirmPublish ? (
+                <>
+                  <p className="text-xs text-muted">Copy staging to live? Live is snapshotted first and restored automatically if anything fails.</p>
+                  <div className="flex gap-2">
+                    <Button size="sm" disabled={busy || working} onClick={() => run(() => publishToLive(projectId), () => setConfirmPublish(false))}>
+                      <Send size={14} /> Publish
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setConfirmPublish(false)}>
+                      Cancel
+                    </Button>
+                  </div>
+                </>
+              ) : (
+                <Button size="sm" className="w-full" variant={live.sameAsStaging ? "secondary" : "primary"} disabled={working} onClick={() => setConfirmPublish(true)}>
+                  <Send size={14} /> Publish staging → live
+                </Button>
+              )}
+              <p className={cn("text-xs", live.sameAsStaging ? "text-muted" : "text-warning")}>
+                {live.sameAsStaging ? "Live is up to date with staging." : "Staging has changes that are not live yet."}
+              </p>
             </div>
-            <div className="flex flex-col items-end gap-1">
-              {status === "live" && <Badge tone="success">Live</Badge>}
-              {admin && <WpLoginButton projectId={projectId} envName="live" onError={setError} className="text-xs" />}
-            </div>
-          </div>
-          {admin &&
-            status === "live" &&
-            (confirmPublish ? (
-              <div className="space-y-2">
-                <p className="text-xs text-muted">Copy staging to live? Live is snapshotted first and restored automatically if anything fails.</p>
-                <div className="flex gap-2">
-                  <Button size="sm" disabled={busy || working} onClick={() => run(() => publishToLive(projectId), () => setConfirmPublish(false))}>
-                    <Send size={14} /> Publish
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setConfirmPublish(false)}>
-                    Cancel
-                  </Button>
-                </div>
-              </div>
-            ) : (
-              <Button size="sm" variant={live.sameAsStaging ? "secondary" : "primary"} disabled={working} onClick={() => setConfirmPublish(true)}>
-                <Send size={14} /> {live.sameAsStaging ? "Publish staging → live" : "Publish staging changes → live"}
-              </Button>
-            ))}
-          {status === "live" && !live.sameAsStaging && <p className="text-xs text-warning">Staging has changes that are not live yet.</p>}
+          )}
         </div>
       )}
 
-      {site && env && (
-        <div className="space-y-3 text-sm">
-          <div>
-            <div className="text-xs text-muted">Staging</div>
-            <a href={env.url} target="_blank" rel="noreferrer" className="flex items-center gap-1 break-all font-medium text-primary hover:underline">
-              {env.url.replace(/^https?:\/\//, "")} <ExternalLink size={12} />
+      {/* Secondary links and details. */}
+      {(["qa", "qa_failed", "ready_for_launch", "launching", "live"].includes(status) || (admin && site && env)) && (
+        <div className="space-y-2 text-sm">
+          {["qa", "qa_failed", "ready_for_launch", "launching", "live"].includes(status) && (
+            <a href={`/admin/projects/${projectId}/qa`} className="flex items-center justify-between rounded-md px-1 py-0.5 font-medium text-primary hover:underline">
+              {status === "qa" ? "QA running — view report" : status === "qa_failed" ? "QA failed — view report" : "QA report"} <ChevronRight size={14} />
             </a>
-          </div>
-          {admin && (
-            <div className="rounded-lg bg-background p-3">
-              <div className="mb-1 flex items-center justify-between text-xs text-muted">
-                <span>WordPress admin</span>
-                <WpLoginButton projectId={projectId} envName="staging" onError={setError} />
-              </div>
-              <div className="font-mono text-xs">
-                User: {site.wpAdminUser}
-                <br />
-                Password:{" "}
-                {password ? (
-                  <>
-                    {password}{" "}
-                    <button className="inline-flex align-middle text-muted hover:text-foreground cursor-pointer" title="Copy" onClick={() => navigator.clipboard.writeText(password)}>
-                      <Copy size={12} />
-                    </button>
-                  </>
-                ) : (
-                  <button className="inline-flex items-center gap-1 text-primary hover:underline cursor-pointer" onClick={() => run(async () => { const r = await revealWpPassword(projectId); if (r.ok) setPassword(r.password); return r; })}>
-                    <Eye size={12} /> Show (logged)
-                  </button>
-                )}
-              </div>
+          )}
+          {admin && ["qa_failed", "ready_for_launch", "live"].includes(status) && (
+            <div className="flex items-start justify-between gap-2 px-1 text-xs text-muted">
+              <span>WP admin edits are merged in before every AI edit, rebuild and publish.</span>
+              <button className="shrink-0 cursor-pointer font-medium text-primary hover:underline disabled:opacity-50" disabled={busy || working} onClick={() => run(() => pullWordPressEdits(projectId))}>
+                Pull now
+              </button>
             </div>
           )}
-          <div className="grid grid-cols-2 gap-1 text-xs text-muted">
-            <span>WordPress {env.wpVersion ?? "—"}</span>
-            <span>PHP {env.phpVersion ?? "—"}</span>
-            <span>Theme {env.themeCommit?.slice(0, 7) ?? "—"}</span>
-            <span>{env.lastBuiltAt ? `Built ${timeAgo(env.lastBuiltAt)}` : "Not built yet"}</span>
-          </div>
+          {admin && site && env && (
+            <details className="group rounded-lg bg-background px-3 py-2 text-xs">
+              <summary className="flex cursor-pointer list-none items-center justify-between text-muted hover:text-foreground">
+                <span>Login & server details</span>
+                <ChevronRight size={14} className="transition-transform group-open:rotate-90" />
+              </summary>
+              <div className="mt-2 space-y-2">
+                <div className="font-mono">
+                  User: {site.wpAdminUser}
+                  <br />
+                  Password:{" "}
+                  {password ? (
+                    <>
+                      {password}{" "}
+                      <button className="inline-flex cursor-pointer align-middle text-muted hover:text-foreground" title="Copy" onClick={() => navigator.clipboard.writeText(password)}>
+                        <Copy size={12} />
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      className="inline-flex cursor-pointer items-center gap-1 text-primary hover:underline"
+                      onClick={() =>
+                        run(async () => {
+                          const r = await revealWpPassword(projectId);
+                          if (r.ok) setPassword(r.password);
+                          return r;
+                        })
+                      }
+                    >
+                      <Eye size={12} /> Show (logged)
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-1 text-muted">
+                  <span>WordPress {env.wpVersion ?? "—"}</span>
+                  <span>PHP {env.phpVersion ?? "—"}</span>
+                  <span>Theme {env.themeCommit?.slice(0, 7) ?? "—"}</span>
+                  <span>{env.lastBuiltAt ? `Built ${timeAgo(env.lastBuiltAt)}` : "Not built yet"}</span>
+                </div>
+              </div>
+            </details>
+          )}
         </div>
       )}
 
       {snapshots.length > 0 && (
         <div className="border-t border-border pt-3">
-          <div className="mb-2 flex items-center justify-between">
+          <div className="mb-1 flex items-center justify-between">
             <div className="flex items-center gap-1.5 text-sm font-medium">
-              <History size={14} /> Snapshots
+              <History size={14} /> Backups
+              <span className="text-xs font-normal text-muted">({snapshots.length})</span>
             </div>
             {admin && (
               <Button size="sm" variant="ghost" disabled={busy || working} onClick={() => run(() => takeManualSnapshot(projectId))}>
@@ -272,18 +285,17 @@ export function SiteControls({ projectId, status, admin, failure, placeholders, 
               </Button>
             )}
           </div>
-          <ul className="max-h-64 space-y-1.5 overflow-y-auto text-xs">
-            {snapshots.map((s) => (
-              <li key={s.id} className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 hover:bg-background">
+          <ul className="space-y-0.5 text-xs">
+            {(allSnaps ? snapshots : snapshots.slice(0, 3)).map((s) => (
+              <li key={s.id} className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 hover:bg-background" title={s.note ?? undefined}>
                 <div className="min-w-0">
-                  <div className="font-medium">
+                  <div className="flex items-center gap-1.5 font-medium">
                     {REASON[s.reason] ?? s.reason}
-                    {snapshots.some((x) => x.env === "live") && (
-                      <span className={cn("ml-1 rounded px-1 text-[10px] uppercase", s.env === "live" ? "bg-success/15 text-success" : "bg-background text-muted")}>{s.env}</span>
-                    )}
+                    <span className={cn("rounded px-1 text-[10px] uppercase", s.env === "live" ? "bg-success/15 text-success" : "bg-border/60 text-muted")}>{s.env}</span>
                   </div>
-                  <div className="truncate text-muted">
-                    {timeAgo(s.createdAt)} {fmtSize(s.sizeBytes) && `· ${fmtSize(s.sizeBytes)}`} {s.note && `· ${s.note}`}
+                  <div className="text-muted">
+                    {timeAgo(s.createdAt)}
+                    {fmtSize(s.sizeBytes) && ` · ${fmtSize(s.sizeBytes)}`}
                   </div>
                 </div>
                 {admin &&
@@ -297,17 +309,41 @@ export function SiteControls({ projectId, status, admin, failure, placeholders, 
                       </Button>
                     </span>
                   ) : (
-                    <button className="flex shrink-0 items-center gap-1 text-muted hover:text-foreground cursor-pointer disabled:opacity-40" disabled={working} onClick={() => setConfirmRestore(s.id)} title="Restore this snapshot (current state is snapshotted first)">
+                    <button className="flex shrink-0 cursor-pointer items-center gap-1 text-muted hover:text-foreground disabled:opacity-40" disabled={working} onClick={() => setConfirmRestore(s.id)} title="Restore this backup (the current state is backed up first)">
                       <RotateCcw size={12} /> Restore
                     </button>
                   ))}
               </li>
             ))}
           </ul>
+          {snapshots.length > 3 && (
+            <button className="mt-1 cursor-pointer px-2 text-xs font-medium text-primary hover:underline" onClick={() => setAllSnaps((v) => !v)}>
+              {allSnaps ? "Show fewer" : `Show all ${snapshots.length}`}
+            </button>
+          )}
         </div>
       )}
       {error && <p className="text-sm text-danger">{error}</p>}
     </Card>
+  );
+}
+
+/** One environment (live / staging): name, address on one line, open + wp-admin login. */
+function EnvRow({ label, tone, url, built, login }: { label: string; tone: "success" | "neutral"; url: string; built: string | null; login: React.ReactNode }) {
+  const host = url.replace(/^https?:\/\//, "");
+  return (
+    <div className="space-y-1.5 p-3 text-sm">
+      <div className="flex items-center justify-between gap-2">
+        <span className="flex items-center gap-1.5 font-medium">
+          <span className={cn("h-2 w-2 rounded-full", tone === "success" ? "bg-success" : "bg-muted/60")} /> {label}
+        </span>
+        <span className="text-xs text-muted">{built ? `Built ${timeAgo(built)}` : ""}</span>
+      </div>
+      <a href={url} target="_blank" rel="noreferrer" title={host} className="flex min-w-0 items-center gap-1 text-xs text-primary hover:underline">
+        <span className="truncate">{host}</span> <ExternalLink size={11} className="shrink-0" />
+      </a>
+      {login && <div className="text-xs">{login}</div>}
+    </div>
   );
 }
 
