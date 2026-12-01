@@ -71,7 +71,7 @@ export const EXEMPLARS: Exemplar[] = [
   {
     key: "hero-split-layered",
     role: "hero",
-    tags: ["split-asym", "collage", "layered", "soft", "pill", "friendly", "photo", "dental", "salon"],
+    tags: ["split-asym", "collage", "layered", "soft", "pill", "friendly", "photo", "dental", "salon", "spa", "wellness"],
     background: "surface",
     note: "Split hero 6/6 with offsets: copy left with rating proof; right a large image with a smaller overlapping image and a dot-grid behind.",
     section: {

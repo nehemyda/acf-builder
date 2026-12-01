@@ -6,6 +6,7 @@ export const INDUSTRY_OPTIONS = [
   { value: "dental", label: "Dental Clinic" },
   { value: "restaurant", label: "Restaurant" },
   { value: "law", label: "Law Firm" },
+  { value: "spa", label: "Spa & Wellness" },
 ];
 
 export const STEP_BASICS: StepDef = {

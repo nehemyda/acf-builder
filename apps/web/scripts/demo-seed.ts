@@ -3,7 +3,7 @@
  * FICTIONAL restaurant — end to end through the real pipeline and stops at
  * "Ready for launch". Safe to re-run: skips if the project exists.
  *
- * Run (with pnpm infra:up, pnpm temporal and pnpm dev running): pnpm demo:seed [goldenfork|harborpine|emberoak] [--auto-approve] [--name "<project name>"]
+ * Run (with pnpm infra:up, pnpm temporal and pnpm dev running): pnpm demo:seed [goldenfork|harborpine|emberoak|stillwater] [--auto-approve] [--name "<project name>"]
  * Takes ~8–12 minutes (AI design, WordPress build, QA).
  */
 import { Client, Connection } from "@temporalio/client";
@@ -194,10 +194,79 @@ const EMBER_OAK: Answers = {
   "extras.social": [{ platform: "instagram", url: "https://instagram.com/" }],
 };
 
+const STILLWATER_CLIENT = { business: "Stillwater Day Spa", contact: "Maya Okafor (demo)", email: "stillwater@acfb.localhost", password: "Demo-Stillwater-2026", industry: "spa" };
+
+const STILLWATER: Answers = {
+  "business.name": "Stillwater Day Spa",
+  "business.industry": "spa",
+  "business.tagline": { value: "Slow hours by the river", aiWrite: false },
+  "business.about": {
+    value:
+      "A small day spa in a restored 1920s mill house on the French Broad River. Since 2014 our therapists have offered unhurried massage, facials and hydrotherapy using local herbs and clean products. No rush, no upselling — just time to rest.",
+    aiWrite: false,
+  },
+  "business.founded": 2014,
+  "business.phone": "(828) 555-0142",
+  "business.email": "rest@stillwaterspa.test",
+  "business.address": "48 Riverside Dr\nAsheville, NC 28801",
+  "business.hours": {
+    mon: { closed: true },
+    tue: { open: "10:00", close: "19:00" },
+    wed: { open: "10:00", close: "19:00" },
+    thu: { open: "10:00", close: "20:00" },
+    fri: { open: "10:00", close: "20:00" },
+    sat: { open: "09:00", close: "18:00" },
+    sun: { open: "10:00", close: "16:00" },
+  },
+  "business.serviceArea": "Asheville & the River Arts District",
+  "brand.colors": ["#3f5b4f", "#d9c8b4"],
+  "brand.style": ["natural", "minimal", "warm"],
+  "goals.main": "bookings",
+  "goals.bookingUrl": "https://www.vagaro.com/",
+  "goals.audience": { value: "Locals and visitors to Asheville who want a quiet, unpretentious spa day — couples, new parents, people recovering from busy weeks.", aiWrite: false },
+  "goals.usps": ["Riverside hydrotherapy garden", "Local herbal blends", "90-minute minimum rituals — never rushed", "Licensed therapists only"],
+  "pages.selected": ["home", "treatments", "about", "team", "contact", "packages"],
+  "content.services": [
+    { name: "Riverstone massage", description: "Warm basalt stones and slow, deep pressure for tight shoulders and backs. 60 or 90 minutes.", price: "$120 / $165" },
+    { name: "Deep tissue massage", description: "Focused work on chronic tension, with arnica balm. 60 or 90 minutes.", price: "$125 / $170" },
+    { name: "Prenatal massage", description: "Side-lying, fully supported, for the second and third trimester. 60 minutes.", price: "$120" },
+    { name: "Mountain herb facial", description: "Steam with local lavender and calendula, gentle exfoliation and a clay mask. 60 minutes.", price: "$135" },
+    { name: "Hydrotherapy circuit", description: "Cedar sauna, cold plunge and riverside soaking tub. Two hours, robes included.", price: "$65" },
+    { name: "Couples suite", description: "Side-by-side massage in our river-view room, with tea after. 90 minutes.", price: "$330 for two" },
+  ],
+  "content.team": [
+    { name: "Maya Okafor", role: "Founder & lead therapist", bio: "Licensed massage therapist since 2009, trained in Swedish, deep tissue and prenatal massage.", credentials: "LMBT #4821" },
+    { name: "Hannah Lee", role: "Esthetician", bio: "Hannah designs our facials around local herbs and sensitive skin.", credentials: "Licensed esthetician" },
+    { name: "Jonah Reyes", role: "Massage therapist", bio: "Jonah specialises in deep tissue and sports recovery.", credentials: "LMBT #6103" },
+  ],
+  "content.testimonials": [
+    { quote: "The hydrotherapy garden by the river is the calmest two hours I've had all year.", name: "Rachel D.", source: "Google", rating: 5 },
+    { quote: "Maya's prenatal massage was the only time I slept through the night in my third trimester.", name: "Lauren P.", source: "Google", rating: 5 },
+    { quote: "No upselling, no rushing out the door. Just a really good massage and tea on the porch.", name: "Chris & Ana", source: "Yelp", rating: 5 },
+  ],
+  "content.faqs": [
+    { question: "When should I arrive?", answer: "Please arrive 15 minutes early to change and settle in. Late arrivals may have a shorter treatment." },
+    { question: "What is your cancellation policy?", answer: "Cancel or reschedule at least 24 hours ahead at no charge. Later cancellations are charged 50%." },
+    { question: "Do you offer gift cards?", answer: "Yes — buy them online or at the front desk, for any amount or treatment." },
+  ],
+  "spa.categories": ["massage", "facials", "hydrotherapy", "couples", "prenatal"],
+  "spa.packages": [
+    { name: "River Day", includes: "Hydrotherapy circuit, 60-minute Riverstone massage and a herbal facial, with lunch on the porch.", duration: "5 hours", price: "$310" },
+    { name: "New Parent Reset", includes: "90-minute massage, hydrotherapy circuit and a nap in the quiet room.", duration: "3.5 hours", price: "$215" },
+  ],
+  "spa.amenities": ["Cedar sauna", "Cold plunge", "Riverside soaking tub", "Quiet room", "Robes & slippers", "Herbal tea bar"],
+  "spa.giftCards": true,
+  "spa.giftCardUrl": "https://www.vagaro.com/",
+  "spa.products": ["Local herbal blends", "Fragrance-free oils on request"],
+  "spa.policies": "Arrive 15 minutes early. Cancel at least 24 hours ahead; later cancellations are charged 50%. Guests must be 16 or older.",
+  "extras.social": [{ platform: "instagram", url: "https://instagram.com/" }],
+};
+
 const CLIENTS = {
   goldenfork: { client: GOLDEN_FORK_CLIENT, answers: GOLDEN_FORK },
   harborpine: { client: HARBOR_PINE_CLIENT, answers: HARBOR_PINE },
   emberoak: { client: EMBER_OAK_CLIENT, answers: EMBER_OAK },
+  stillwater: { client: STILLWATER_CLIENT, answers: STILLWATER },
 } as const;
 /*
  * Flags:

@@ -57,7 +57,7 @@ export function primaryCta(input: DesignInput, hasContact: boolean): { label: st
   const g = input.goals.main;
   const b = input.business;
   const contact = hasContact ? "/contact" : "/";
-  const booking = b.industry === "law" ? "Free consultation" : b.industry === "restaurant" ? "Reserve a table" : "Book appointment";
+  const booking = b.industry === "law" ? "Free consultation" : b.industry === "restaurant" ? "Reserve a table" : b.industry === "spa" ? "Book a treatment" : "Book appointment";
   switch (g) {
     case "bookings":
       return { label: input.goals.bookingUrl ? (b.industry === "restaurant" ? "Reserve a table" : "Book now") : booking, url: input.goals.bookingUrl ?? contact };
@@ -149,7 +149,7 @@ export function starterDesign(input: DesignInput): DesignSpec {
           };
         }
         return {
-          title: b.industry === "law" ? "Practice areas" : b.industry === "restaurant" ? "What we offer" : "Our services",
+          title: b.industry === "law" ? "Practice areas" : b.industry === "restaurant" ? "What we offer" : b.industry === "spa" ? "Treatments" : "Our services",
           items: services.length >= 2 ? services : [...services, { title: "More services", text: N("another service"), image: { query: `${b.industryLabel} service`, alt: "Service" } }],
         };
       case "about_split":
@@ -164,8 +164,8 @@ export function starterDesign(input: DesignInput): DesignSpec {
       case "stats": {
         const items = [
           b.founded ? { value: String(b.founded), label: "Established" } : null,
-          input.team.length ? { value: String(input.team.length), label: b.industry === "law" ? "Attorneys" : "Team members" } : null,
-          input.services.length ? { value: String(input.services.length), label: b.industry === "law" ? "Practice areas" : "Services" } : null,
+          input.team.length ? { value: String(input.team.length), label: b.industry === "law" ? "Attorneys" : b.industry === "spa" ? "Therapists" : "Team members" } : null,
+          input.services.length ? { value: String(input.services.length), label: b.industry === "law" ? "Practice areas" : b.industry === "spa" ? "Treatments" : "Services" } : null,
         ].filter(Boolean) as { value: string; label: string }[];
         while (items.length < 2) items.push({ value: "—", label: N("a key number") });
         return { items: items.slice(0, 4) };
@@ -173,7 +173,7 @@ export function starterDesign(input: DesignInput): DesignSpec {
       case "testimonials":
         return { title: "What our clients say", items: testimonials.length ? testimonials : [{ quote: N("a real client review"), name: "—" }] };
       case "team":
-        return { title: b.industry === "law" ? "Our attorneys" : "Meet the team", items: undefined, members: team.length ? team : [{ name: N("team member"), role: "" }] } as Section<"team">["fields"];
+        return { title: b.industry === "law" ? "Our attorneys" : b.industry === "spa" ? "Meet our therapists" : "Meet the team", items: undefined, members: team.length ? team : [{ name: N("team member"), role: "" }] } as Section<"team">["fields"];
       case "gallery": {
         const imgs = Array.from({ length: 6 }, (_, i) => photos.pick(["product", "location", "other"], preset.imageQueries.gallery, `${b.name} photo ${i + 1}`));
         return { title: "Gallery", images: imgs };
@@ -197,7 +197,7 @@ export function starterDesign(input: DesignInput): DesignSpec {
         return { title: "Frequently asked questions", items: faqs.length >= 2 ? faqs : [...faqs, { question: N("a common question").slice(0, 140), answer: N("its answer") }, { question: N("another question").slice(0, 140), answer: N("its answer") }].slice(0, Math.max(2, faqs.length)) };
       case "cta_banner":
         return {
-          title: b.industry === "law" ? "Talk to an attorney today" : b.industry === "restaurant" ? "Come hungry. Leave happy." : `Ready to visit ${b.name}?`.slice(0, 80),
+          title: b.industry === "law" ? "Talk to an attorney today" : b.industry === "restaurant" ? "Come hungry. Leave happy." : b.industry === "spa" ? "Make time to slow down." : `Ready to visit ${b.name}?`.slice(0, 80),
           text: b.phone ? `Call ${b.phone} or reach us online.` : undefined,
           cta,
           image: variant === "image-bg" ? photos.pick(["product", "location"], preset.imageQueries.hero, b.name) : undefined,

@@ -149,8 +149,52 @@ export const LAW: IndustryProfile = {
   ],
 };
 
+export const SPA: IndustryProfile = {
+  key: "spa",
+  label: "Spa & Wellness",
+  version: 1,
+  pages: [
+    { slug: "home", label: "Home", recommended: true },
+    { slug: "treatments", label: "Treatments", recommended: true },
+    { slug: "about", label: "About", recommended: true },
+    { slug: "team", label: "Our Therapists", recommended: true },
+    { slug: "contact", label: "Contact & Booking", recommended: true },
+    { slug: "packages", label: "Packages & Gift Cards", recommended: false },
+    { slug: "gallery", label: "Gallery", recommended: false },
+    ...COMMON_EXTRA_PAGES,
+  ],
+  pageContent: [BLOCK_SERVICES("Treatments & prices"), BLOCK_TEAM("Therapists & staff"), BLOCK_TESTIMONIALS, BLOCK_FAQS, BLOCK_FAQ_SUGGEST],
+  questions: [
+    {
+      id: "spa.categories",
+      label: "Treatment types offered",
+      type: "multiselect",
+      required: true,
+      options: opt("Massage", "Facials", "Body treatments", "Nails", "Waxing", "Hydrotherapy", "Couples", "Prenatal", "Wellness & yoga"),
+    },
+    {
+      id: "spa.packages",
+      label: "Packages & rituals",
+      type: "repeater",
+      max: 12,
+      itemFields: [
+        { id: "name", label: "Package", type: "text", required: true },
+        { id: "includes", label: "What's included", type: "textarea", aiWrite: true },
+        { id: "duration", label: "Duration", type: "text", placeholder: "e.g. 2 hours" },
+        { id: "price", label: "Price", type: "text" },
+      ],
+    },
+    { id: "spa.amenities", label: "Amenities", type: "list", max: 15, help: "e.g. Steam room, sauna, relaxation lounge, robes & slippers" },
+    { id: "spa.giftCards", label: "Do you sell gift cards?", type: "yesno" },
+    { id: "spa.giftCardUrl", label: "Gift card link", type: "url", showIf: { field: "spa.giftCards", equals: true } },
+    { id: "spa.products", label: "Product brands you use", type: "list", max: 10 },
+    { id: "spa.policies", label: "Arrival & cancellation policy", type: "textarea" },
+  ],
+};
+
 export const INDUSTRIES: Record<string, IndustryProfile> = {
   dental: DENTAL,
   restaurant: RESTAURANT,
   law: LAW,
+  spa: SPA,
 };

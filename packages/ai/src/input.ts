@@ -32,7 +32,7 @@ export interface DesignInput {
   testimonials: { quote: string; name?: string; source?: string; rating?: number }[];
   faqs: { question: string; answer?: string }[];
   suggestFaqs: boolean;
-  /** Industry-specific answers (dental.*, restaurant.*, law.*), raw. */
+  /** Industry-specific answers (dental.*, restaurant.*, law.*, spa.*), raw. */
   industry: Record<string, unknown>;
   social: { platform: string; url: string }[];
   photos: Photo[];
@@ -100,6 +100,16 @@ export function buildDesignInput(a: Answers): DesignInput {
       const label = labels.get(v) ?? v;
       // "Implants" is already covered by a detailed "Dental Implants" entry.
       if (![...have].some((h) => h.includes(label.toLowerCase()))) services.push({ name: label, description: undefined, price: undefined });
+    }
+  }
+  if (industryKey === "spa" && Array.isArray(a["spa.categories"])) {
+    // Treatment types count as services when the detailed list doesn't already cover them.
+    const labels = new Map(ind?.questions.find((q) => q.id === "spa.categories")?.options?.map((o) => [o.value, o.label]) ?? []);
+    const have = services.map((s) => `${s.name} ${s.description ?? ""}`.toLowerCase());
+    for (const v of a["spa.categories"] as string[]) {
+      const label = labels.get(v) ?? v;
+      const stem = label.toLowerCase().replace(/s$/, "").split(" ")[0]!;
+      if (!have.some((h) => h.includes(stem))) services.push({ name: label, description: undefined, price: undefined });
     }
   }
   const team = rows(a["content.team"]).map((r) => ({ name: str(r.name) ?? "", role: str(r.role), bio: str(r.bio), credentials: str(r.credentials) }));
