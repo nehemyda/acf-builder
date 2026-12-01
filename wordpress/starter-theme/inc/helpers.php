@@ -24,6 +24,7 @@ function acfb_tokens(): array {
             'background' => $c['background'] ?? '#FFFFFF', 'surface' => $c['surface'] ?? '#F5F8FA',
             'text' => $c['text'] ?? '#14262E', 'textMuted' => $c['text_muted'] ?? '#4F6470', 'border' => $c['border'] ?? '#DCE7EA',
             'dark' => $c['dark'] ?? '', 'onDark' => $c['on_dark'] ?? '', 'accentOnDark' => $c['accent_on_dark'] ?? '',
+            'button' => $c['button'] ?? '', 'onButton' => $c['on_button'] ?? '',
         ],
         'fonts' => ['heading' => $d['fonts']['heading'] ?? 'Inter', 'body' => $d['fonts']['body'] ?? 'Inter'],
         'radius' => $d['radius'] ?? 'md',
@@ -51,6 +52,7 @@ function acfb_css_vars(): string {
     $pill = $t['buttonStyle'] === 'pill' || in_array($t['mask'], ['pill', 'arch', 'circle'], true);
     $vars = [
         '--c-primary' => $c['primary'], '--c-on-primary' => $c['primaryContrast'], '--c-secondary' => $c['secondary'],
+        '--c-btn' => $c['button'] ?: $c['primary'], '--c-on-btn' => $c['onButton'] ?: $c['primaryContrast'],
         '--c-accent' => $c['accent'], '--c-bg' => $c['background'], '--c-surface' => $c['surface'], '--c-text' => $c['text'],
         '--c-muted' => $c['textMuted'], '--c-border' => $c['border'],
         '--c-dark' => $c['dark'] ?: $c['text'],
@@ -180,7 +182,7 @@ function acfb_button($cta, string $bg, string $kind = 'primary'): void {
     $base = 'inline-flex items-center justify-center rounded-(--btn-radius) px-6 py-3 text-base font-semibold transition-opacity hover:opacity-90';
     if ($kind === 'primary') {
         if (acfb_on_color($bg)) $cls = 'bg-(--c-bg) text-(--c-text)';
-        else $cls = $style === 'outline' ? 'border-2 border-(--c-primary) text-(--c-primary)' : 'bg-(--c-primary) text-(--c-on-primary)';
+        else $cls = $style === 'outline' ? 'border-2 border-(--c-primary) text-(--c-primary)' : 'bg-(--c-btn) text-(--c-on-btn)';
     } else {
         $cls = acfb_on_color($bg) ? 'border-2 border-current' : 'border-2 border-(--c-border) text-(--c-text) bg-transparent';
     }

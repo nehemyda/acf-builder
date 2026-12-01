@@ -19,6 +19,8 @@ const HOLDS: Record<string, Holds> = {
   menu: "menu",
   packages: "packages",
   "service-areas": "areas",
+  programs: "services",
+  causes: "services",
 };
 
 export function pageHolds(slug: string): Holds | undefined {

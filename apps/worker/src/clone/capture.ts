@@ -32,6 +32,9 @@ const SYNONYMS: Record<string, string[]> = {
   packages: ["packages", "gift", "rituals"],
   faq: ["faq", "questions"],
   events: ["events", "private", "catering"],
+  programs: ["programs", "causes", "cause", "what-we-do", "projects"],
+  "get-involved": ["volunt", "get-involved", "involved", "join", "help"],
+  donate: ["donate", "donation", "give", "giving"],
 };
 
 export interface CapturedPhoto {
@@ -51,6 +54,40 @@ const PREP_CSS = `*,*::before,*::after{animation:none!important;transition:none!
 
 async function prepare(page: Page) {
   await page.addStyleTag({ content: PREP_CSS }).catch(() => undefined);
+  // Smooth-scroll libraries (GSAP ScrollSmoother, Locomotive, Lenis…) pin the whole page in a fixed,
+  // viewport-high wrapper and move the content with transforms: the document looks empty to us.
+  // Stop them and put the content back in normal flow.
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, { get?: () => { kill?: () => void } | undefined; refresh?: () => void } | undefined>;
+    try {
+      w.ScrollSmoother?.get?.()?.kill?.();
+    } catch {}
+    const unpin = (el: HTMLElement) => {
+      el.style.setProperty("position", "static", "important");
+      el.style.setProperty("height", "auto", "important");
+      el.style.setProperty("overflow", "visible", "important");
+      el.style.setProperty("transform", "none", "important");
+      el.style.setProperty("inset", "auto", "important");
+    };
+    document.querySelectorAll<HTMLElement>("#smooth-wrapper,#smooth-content,.smooth-wrapper,.smooth-content,[data-scroll-container],[data-lenis-content]").forEach(unpin);
+    const vh = window.innerHeight;
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>("body *"))) {
+      const s = getComputedStyle(el);
+      if (s.position !== "fixed" || Math.abs(el.getBoundingClientRect().height - vh) > 4) continue;
+      // A fixed, viewport-high box whose content is much taller is a scroll container, not an overlay.
+      if (Array.from(el.children).some((c) => (c as HTMLElement).scrollHeight > vh * 1.5)) {
+        unpin(el);
+        Array.from(el.children).forEach((c) => unpin(c as HTMLElement));
+      }
+    }
+    for (const el of [document.documentElement, document.body]) {
+      el.style.setProperty("overflow", "visible", "important");
+      el.style.setProperty("height", "auto", "important");
+    }
+    try {
+      w.ScrollTrigger?.refresh?.();
+    } catch {}
+  });
   // Scroll through to trigger lazy images, then back to the top.
   await page.evaluate(async () => {
     for (let y = 0; y < document.documentElement.scrollHeight; y += 700) {
@@ -89,17 +126,23 @@ function findBlocks(max: number) {
   const big = (el: Element) => {
     const r = el.getBoundingClientRect();
     const s = getComputedStyle(el);
-    return r.width >= W * 0.75 && r.height >= 90 && s.display !== "none" && s.visibility !== "hidden";
+    // Fixed boxes are overlays (search, off-canvas menus, popups), not page sections.
+    return r.width >= W * 0.75 && r.height >= 90 && s.display !== "none" && s.visibility !== "hidden" && s.position !== "fixed";
   };
   const chrome = (el: Element, i: number, n: number) =>
     el.matches("header,footer,nav,[role=banner],[role=contentinfo],[role=navigation]") ||
     (i === 0 && el.getBoundingClientRect().height < 260 && !!el.querySelector("nav,ul a")) ||
     (i === n - 1 && /©|copyright|all rights reserved/i.test(el.textContent ?? ""));
 
+  // Walk down page wrappers (page-wrapper › smooth-wrapper › smooth-content…) to the element whose
+  // children are the sections: follow a child that holds nearly all of the visible height.
+  const h = (el: Element) => el.getBoundingClientRect().height;
   let root: Element = document.querySelector("main") ?? document.body;
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 10; i++) {
     const kids = Array.from(root.children).filter(big);
-    if (kids.length === 1) root = kids[0]!;
+    const total = kids.reduce((n, k) => n + h(k), 0);
+    const top = kids.reduce<Element | undefined>((m, k) => (!m || h(k) > h(m) ? k : m), undefined);
+    if (top && (kids.length === 1 || h(top) >= total * 0.8) && Array.from(top.children).filter(big).length >= 1) root = top;
     else break;
   }
   let kids = Array.from(root.children).filter(big);
@@ -240,6 +283,8 @@ function matchPage(slug: string, label: string, links: { href: string; text: str
     });
     // Prefer shallow pages (section landing pages over posts).
     score -= path.split("/").filter(Boolean).length * 0.5;
+    // …and listing pages over single items ("causes" over "causes-details").
+    if (/detail|single|-post\b|\/\d{4}\//.test(path)) score -= 4;
     if (score > 0 && (!best || score > best.score)) best = { href: l.href, score };
   }
   return best?.href;

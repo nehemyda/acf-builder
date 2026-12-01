@@ -228,10 +228,58 @@ export const TRADES: IndustryProfile = {
   ],
 };
 
+export const NONPROFIT: IndustryProfile = {
+  key: "nonprofit",
+  label: "Charity & Non-Profit",
+  version: 1,
+  pages: [
+    { slug: "home", label: "Home", recommended: true },
+    { slug: "programs", label: "Our Programs", recommended: true },
+    { slug: "about", label: "About Us", recommended: true },
+    { slug: "get-involved", label: "Get Involved", recommended: true },
+    { slug: "donate", label: "Donate", recommended: true },
+    { slug: "contact", label: "Contact", recommended: true },
+    { slug: "team", label: "Our Team", recommended: false },
+    { slug: "events", label: "Events", recommended: false },
+    { slug: "gallery", label: "Gallery", recommended: false },
+    ...COMMON_EXTRA_PAGES,
+  ],
+  pageContent: [BLOCK_SERVICES("Programs & causes"), BLOCK_TEAM("Team, board & key volunteers"), BLOCK_TESTIMONIALS, BLOCK_FAQS, BLOCK_FAQ_SUGGEST],
+  questions: [
+    {
+      id: "nonprofit.cause",
+      label: "Main cause",
+      type: "select",
+      required: true,
+      options: opt("Children & education", "Hunger & food", "Health", "Housing & homelessness", "Animals", "Environment", "Community", "Disaster relief", "Arts & culture", "Faith-based"),
+    },
+    { id: "nonprofit.mission", label: "Mission statement", type: "textarea", required: true, help: "One or two sentences, in your own words." },
+    { id: "nonprofit.registration", label: "Charity registration / tax status", type: "text", help: "e.g. 501(c)(3) EIN 12-3456789" },
+    { id: "nonprofit.donateUrl", label: "Online donation link", type: "url", placeholder: "e.g. your Givebutter, PayPal Giving or Stripe page" },
+    {
+      id: "nonprofit.impact",
+      label: "Impact numbers",
+      type: "repeater",
+      max: 6,
+      help: "Only real, current figures.",
+      itemFields: [
+        { id: "value", label: "Number", type: "text", required: true, placeholder: "e.g. 12,400" },
+        { id: "label", label: "What it counts", type: "text", required: true, placeholder: "e.g. meals served in 2025" },
+      ],
+    },
+    { id: "nonprofit.fundsUse", label: "Where donations go", type: "textarea", help: "e.g. 86% programs, 9% operations, 5% fundraising" },
+    { id: "nonprofit.volunteer", label: "Volunteer opportunities", type: "list", max: 10 },
+    { id: "nonprofit.waysToGive", label: "Other ways to give", type: "list", max: 8, help: "e.g. monthly giving, food drives, corporate matching" },
+    { id: "nonprofit.partners", label: "Partners & sponsors", type: "list", max: 15 },
+    { id: "nonprofit.events", label: "Upcoming events", type: "list", max: 10, help: "Name, date and place" },
+  ],
+};
+
 export const INDUSTRIES: Record<string, IndustryProfile> = {
   dental: DENTAL,
   restaurant: RESTAURANT,
   law: LAW,
   spa: SPA,
   trades: TRADES,
+  nonprofit: NONPROFIT,
 };

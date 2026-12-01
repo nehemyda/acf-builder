@@ -293,6 +293,8 @@ export async function generateDesignV2(input: DesignInput, opts: V2Options = {})
     });
     cards.mask = tokens.mask ?? cards.mask;
     cards.motion = "calm";
+    // The current site's own decoration is in the reference screenshots; don't add a dealt motif on top.
+    cards.motif = "none";
     cards.density = tokens.spacing === "spacious" ? "airy" : tokens.spacing === "compact" ? "compact" : "balanced";
     direction = cloneDirection(opts.reference, cards, seed, knowledgeVersion());
     step(`clone: style from ${opts.reference.url} (${tokens.fonts.heading} / ${tokens.fonts.body}, ${tokens.colors.primary})`);

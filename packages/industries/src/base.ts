@@ -8,6 +8,7 @@ export const INDUSTRY_OPTIONS = [
   { value: "law", label: "Law Firm" },
   { value: "spa", label: "Spa & Wellness" },
   { value: "trades", label: "Home Services & Trades" },
+  { value: "nonprofit", label: "Charity & Non-Profit" },
 ];
 
 export const STEP_BASICS: StepDef = {
@@ -113,9 +114,9 @@ export const STEP_GOALS: StepDef = {
       label: "Main goal of the website",
       type: "select",
       required: true,
-      options: opt("Phone calls", "Bookings", "Online orders", "Contact form leads", "Visit location"),
+      options: opt("Phone calls", "Bookings", "Online orders", "Contact form leads", "Visit location", "Donations"),
     },
-    { id: "goals.bookingUrl", label: "Booking / ordering link", type: "url", placeholder: "e.g. Zocdoc, OpenTable, Calendly" },
+    { id: "goals.bookingUrl", label: "Booking / ordering link", type: "url", placeholder: "e.g. Zocdoc, OpenTable, Calendly, or your donation page" },
     { id: "goals.audience", label: "Target customers", type: "textarea", required: true, aiWrite: true },
     { id: "goals.usps", label: "Why customers choose you", type: "list", required: true, min: 3, max: 6 },
     { id: "goals.competitors", label: "Competitor websites", type: "list", max: 3 },

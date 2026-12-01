@@ -56,6 +56,13 @@ export const FONT_META = {
   "Space Mono": { w: [400, 700], i: true, kind: "mono" },
   "JetBrains Mono": { w: [300, 400, 500, 600, 700, 800], i: true, kind: "mono" },
   "Space Grotesk": { w: [300, 400, 500, 600, 700], i: false, kind: "sans" },
+  // Common on existing sites and templates (clone mode keeps the source's font when we serve it).
+  Quicksand: { w: [300, 400, 500, 600, 700], i: false, kind: "sans" },
+  Roboto: { w: [300, 400, 500, 600, 700, 800], i: true, kind: "sans" },
+  "Open Sans": { w: [300, 400, 500, 600, 700, 800], i: true, kind: "sans" },
+  Lato: { w: [300, 400, 700], i: true, kind: "sans" },
+  Rubik: { w: [300, 400, 500, 600, 700, 800], i: true, kind: "sans" },
+  Mulish: { w: [300, 400, 500, 600, 700, 800], i: true, kind: "sans" },
 } as const satisfies Record<string, { w: readonly number[]; i: boolean; kind: "sans" | "serif" | "mono" }>;
 
 export type FontName = keyof typeof FONT_META;

@@ -3,7 +3,7 @@
  * FICTIONAL restaurant — end to end through the real pipeline and stops at
  * "Ready for launch". Safe to re-run: skips if the project exists.
  *
- * Run (with pnpm infra:up, pnpm temporal and pnpm dev running): pnpm demo:seed [goldenfork|harborpine|emberoak|stillwater|northline] [--auto-approve] [--name "<project name>"]
+ * Run (with pnpm infra:up, pnpm temporal and pnpm dev running): pnpm demo:seed [goldenfork|harborpine|emberoak|stillwater|northline|brightpath] [--auto-approve] [--name "<project name>"]
  * Takes ~8–12 minutes (AI design, WordPress build, QA).
  */
 import { Client, Connection } from "@temporalio/client";
@@ -330,12 +330,82 @@ const NORTHLINE: Answers = {
   "extras.social": [{ platform: "facebook", url: "https://facebook.com/" }, { platform: "google", url: "https://google.com/" }],
 };
 
+const BRIGHTPATH_CLIENT = { business: "Brightpath Community Fund", contact: "Amara Lewis (demo)", email: "brightpath@acfb.localhost", password: "Demo-Brightpath-2026", industry: "nonprofit" };
+
+const BRIGHTPATH: Answers = {
+  "business.name": "Brightpath Community Fund",
+  "business.industry": "nonprofit",
+  "business.tagline": { value: "Every child fed, every child learning", aiWrite: false },
+  "business.about": {
+    value:
+      "A volunteer-powered charity in Milwaukee, Wisconsin, founded in 2014 by retired teacher Amara Lewis after she saw students arriving at school hungry. We run weekend meal packs, after-school tutoring and a summer reading camp for children in the city's north side, working with 11 partner schools.",
+    aiWrite: false,
+  },
+  "business.founded": 2014,
+  "business.phone": "(414) 555-0142",
+  "business.email": "hello@brightpathfund.test",
+  "business.address": "1830 W Center St\nMilwaukee, WI 53206",
+  "business.hours": {
+    mon: { open: "09:00", close: "17:00" },
+    tue: { open: "09:00", close: "17:00" },
+    wed: { open: "09:00", close: "17:00" },
+    thu: { open: "09:00", close: "17:00" },
+    fri: { open: "09:00", close: "15:00" },
+    sat: { open: "10:00", close: "13:00" },
+    sun: { closed: true },
+  },
+  "business.serviceArea": "Milwaukee's north side",
+  "brand.colors": ["#0f6b5c", "#e8833a"],
+  "brand.style": ["warm", "modern"],
+  "goals.main": "donations",
+  "goals.audience": { value: "Local families and individuals who want to help children in their own city, plus businesses looking for a community partner and people looking to volunteer a few hours a month.", aiWrite: false },
+  "goals.usps": ["100% volunteer-run programs", "86 cents of every dollar goes straight to programs", "Works inside 11 partner schools", "Local since 2014"],
+  "pages.selected": ["home", "programs", "about", "get-involved", "donate", "contact"],
+  "content.services": [
+    { name: "Weekend Meal Packs", description: "Every Friday, children at partner schools take home a pack with six meals and snacks for the weekend." },
+    { name: "After-School Tutoring", description: "Volunteer tutors help students in grades 2–8 with reading and maths, Monday to Thursday." },
+    { name: "Summer Reading Camp", description: "A free four-week camp each July with daily reading, lunch and a book every child keeps." },
+    { name: "Back-to-School Drive", description: "Backpacks filled with supplies for every child in our programs each August." },
+  ],
+  "content.team": [
+    { name: "Amara Lewis", role: "Founder & director", bio: "Taught third grade in Milwaukee for 28 years before starting Brightpath in 2014." },
+    { name: "Jonah Reyes", role: "Volunteer coordinator", bio: "Jonah matches more than 200 volunteers with tutoring and packing shifts." },
+  ],
+  "content.testimonials": [
+    { quote: "My son used to dread Mondays because the weekend was hard. Now he comes home on Friday with his pack and a book.", name: "Parent, Franklin Pierce School", source: "Family", rating: 5 },
+    { quote: "Two hours of tutoring on Tuesday is the best part of my week. You see a kid go from guessing to reading.", name: "Dana K., volunteer tutor", source: "Volunteer", rating: 5 },
+    { quote: "Brightpath shows up every single Friday. Our attendance on Mondays has gone up since the meal packs started.", name: "Principal, partner school", source: "Partner", rating: 5 },
+  ],
+  "content.faqs": [
+    { question: "Is my donation tax-deductible?", answer: "Yes. Brightpath is a 501(c)(3) charity, EIN 39-1234567, and we email a receipt for every gift." },
+    { question: "Can I volunteer if I've never tutored?", answer: "Yes. Every tutor gets a two-hour training and a lead tutor in the room." },
+    { question: "Can my company sponsor a program?", answer: "Yes. Businesses sponsor packing nights, the summer camp or the backpack drive; email us to talk." },
+  ],
+  "nonprofit.cause": "children_education",
+  "nonprofit.mission": "Make sure every child on Milwaukee's north side has enough to eat and the help they need to learn.",
+  "nonprofit.registration": "501(c)(3) charity, EIN 39-1234567",
+  "nonprofit.donateUrl": "https://brightpathfund.test/give",
+  "nonprofit.impact": [
+    { value: "48,000", label: "weekend meals packed in 2025" },
+    { value: "620", label: "children reached each school year" },
+    { value: "210", label: "active volunteers" },
+    { value: "11", label: "partner schools" },
+  ],
+  "nonprofit.fundsUse": "86% programs, 9% operations, 5% fundraising (2025 audited accounts).",
+  "nonprofit.volunteer": ["Friday meal packing (2 hours)", "After-school reading or maths tutor", "Summer camp helper", "Event and drive volunteers"],
+  "nonprofit.waysToGive": ["Monthly giving", "Sponsor a child's weekend meals ($25/month)", "Food and book drives", "Corporate matching"],
+  "nonprofit.partners": ["Milwaukee Public Schools", "Feeding America Eastern Wisconsin", "Northside Library", "Lakeview Credit Union"],
+  "nonprofit.events": ["Pack-a-thon — 14 March 2027, Center St warehouse", "Spring Read-In — 25 April 2027, Northside Library"],
+  "extras.social": [{ platform: "facebook", url: "https://facebook.com/" }, { platform: "instagram", url: "https://instagram.com/" }],
+};
+
 const CLIENTS = {
   goldenfork: { client: GOLDEN_FORK_CLIENT, answers: GOLDEN_FORK },
   harborpine: { client: HARBOR_PINE_CLIENT, answers: HARBOR_PINE },
   emberoak: { client: EMBER_OAK_CLIENT, answers: EMBER_OAK },
   stillwater: { client: STILLWATER_CLIENT, answers: STILLWATER },
   northline: { client: NORTHLINE_CLIENT, answers: NORTHLINE },
+  brightpath: { client: BRIGHTPATH_CLIENT, answers: BRIGHTPATH },
 } as const;
 /*
  * Flags:

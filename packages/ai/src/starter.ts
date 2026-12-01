@@ -64,7 +64,9 @@ export function closingLine(b: DesignInput["business"]): string {
           ? "Make time to slow down."
           : b.industry === "trades"
             ? "Need it fixed? We'll be there."
-            : `Ready to visit ${b.name}?`;
+            : b.industry === "nonprofit"
+              ? "Your gift goes to work today."
+              : `Ready to visit ${b.name}?`;
   return line.slice(0, 80);
 }
 
@@ -72,7 +74,7 @@ export function primaryCta(input: DesignInput, hasContact: boolean): { label: st
   const g = input.goals.main;
   const b = input.business;
   const contact = hasContact ? "/contact" : "/";
-  const booking = b.industry === "law" ? "Free consultation" : b.industry === "restaurant" ? "Reserve a table" : b.industry === "spa" ? "Book a treatment" : b.industry === "trades" ? "Get a free estimate" : "Book appointment";
+  const booking = b.industry === "law" ? "Free consultation" : b.industry === "restaurant" ? "Reserve a table" : b.industry === "spa" ? "Book a treatment" : b.industry === "trades" ? "Get a free estimate" : b.industry === "nonprofit" ? "Donate now" : "Book appointment";
   switch (g) {
     case "bookings":
       return { label: input.goals.bookingUrl ? (b.industry === "restaurant" ? "Reserve a table" : "Book now") : booking, url: input.goals.bookingUrl ?? contact };
@@ -87,12 +89,18 @@ export function primaryCta(input: DesignInput, hasContact: boolean): { label: st
         return { label: "Get directions", url: `https://www.google.com/maps/search/?api=1&query=${q}`.slice(0, 300) };
       }
       return { label: "Visit us", url: contact };
+    case "donations": {
+      const url = typeof input.industry["nonprofit.donateUrl"] === "string" ? (input.industry["nonprofit.donateUrl"] as string) : undefined;
+      return { label: "Donate now", url: url ?? input.goals.bookingUrl ?? (slugs(input).has("donate") ? "/donate" : contact) };
+    }
     case "contact_form_leads":
       return { label: b.industry === "law" ? "Free consultation" : "Get in touch", url: contact };
     default:
       return { label: booking, url: contact };
   }
 }
+
+const slugs = (input: DesignInput) => new Set(input.pages.map((p) => p.slug));
 
 export function starterDesign(input: DesignInput): DesignSpec {
   const preset = PRESETS[input.business.industry] ?? PRESETS.dental!;

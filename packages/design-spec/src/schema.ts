@@ -34,6 +34,10 @@ export const Tokens = z.object({
     onDark: hex.optional(),
     /** Computed by the validator: primary adjusted to read on `dark`. */
     accentOnDark: hex.optional(),
+    /** Optional button fill when it differs from primary (e.g. a light yellow button with dark text, which
+     *  can't be primary because primary is also used as text). Falls back to primary/primaryContrast. */
+    button: hex.optional(),
+    onButton: hex.optional(),
   }),
   fonts: z.object({ heading: z.enum(FONTS), body: z.enum(FONTS) }),
   radius: z.enum(["none", "sm", "md", "lg", "full"]),

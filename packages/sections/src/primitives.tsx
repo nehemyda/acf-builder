@@ -117,7 +117,7 @@ export function Button({
   let cls: string;
   if (kind === "primary") {
     if (onColor(bg)) cls = "bg-(--c-bg) text-(--c-text)";
-    else cls = style === "outline" ? "border-2 border-(--c-primary) text-(--c-primary)" : "bg-(--c-primary) text-(--c-on-primary)";
+    else cls = style === "outline" ? "border-2 border-(--c-primary) text-(--c-primary)" : "bg-(--c-btn) text-(--c-on-btn)";
   } else {
     cls = onColor(bg) ? "border-2 border-current" : "border-2 border-(--c-border) text-(--c-text) bg-transparent";
   }

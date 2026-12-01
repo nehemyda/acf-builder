@@ -66,3 +66,16 @@ Visitor's first questions: Do you do my job? Do you cover my area? Can you come 
 - **Proof:** licence number, insurance, certifications, manufacturer partnerships, years, review count, guarantee wording (only what the client gave).
 - **Imagery:** real crews, vans, tools in use, finished work; strong, sturdy crops; sharp or slightly rounded corners — pills and arches look wrong here.
 - **Footer:** phone (big), emergency line, hours, service areas, licence number, estimate button.
+
+## nonprofit
+Visitor's first questions: What do you do, and for whom? Is it real and working? Where does my money go? How can I help — give, volunteer, attend? Is giving easy and safe?
+- **Home:** hero with the mission in plain words, one human photo and two actions (donate + get involved) → impact numbers strip (only figures the client gave) → programs / causes grid, each with who it helps → story block (one person or moment the work changed, from the client's facts) → how your gift helps (amounts mapped to outcomes only if the client gave them, else where funds go) → ways to get involved (volunteer, events, partner) → testimonials from volunteers, families or partners → partners / sponsors logos if given → closing donate band.
+- **/programs:** every program with who it serves, what happens, where, and a donate or volunteer action.
+- **/about:** founding story, mission, the team and board, registration / tax status, where donations go (financial breakdown if given).
+- **/get-involved:** volunteer roles with what each involves, events, other ways to give, corporate partnerships, a sign-up or contact action.
+- **/donate:** one clear donate action (the donation link), monthly giving, other ways to give, tax-deductibility wording only if the client gave the registration, FAQ about giving.
+- **/events:** upcoming events with date, place and how to join.
+- **/contact:** email, phone, address, office hours, volunteer and press enquiries.
+- **Proof:** impact numbers, registration number, funds breakdown, partners, testimonials, years active (only what the client gave — never invent figures).
+- **Imagery:** real people and the community served, volunteers at work, warm and dignified; never pity imagery. Large photo-led sections and a warm accent work well.
+- **Footer:** mission line, donate button, registration / tax status, address, email, phone, volunteer link, social.

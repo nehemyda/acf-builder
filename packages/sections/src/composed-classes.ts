@@ -29,9 +29,9 @@ export const CC = {
   /** Surfaces set the --s-* variables every descendant reads (tones, buttons, lines). */
   surface: {
     none: "",
-    bg: "bg-(--c-bg) text-(--s-fg) [--s-fg:var(--c-text)] [--s-muted:var(--c-muted)] [--s-accent:var(--c-primary)] [--s-btn:var(--c-primary)] [--s-on-btn:var(--c-on-primary)] [--s-line:var(--c-border)]",
-    surface: "bg-(--c-surface) text-(--s-fg) [--s-fg:var(--c-text)] [--s-muted:var(--c-muted)] [--s-accent:var(--c-primary)] [--s-btn:var(--c-primary)] [--s-on-btn:var(--c-on-primary)] [--s-line:var(--c-border)]",
-    tint: "bg-(--c-tint) text-(--s-fg) [--s-fg:var(--c-text)] [--s-muted:var(--c-muted)] [--s-accent:var(--c-primary)] [--s-btn:var(--c-primary)] [--s-on-btn:var(--c-on-primary)] [--s-line:var(--c-border)]",
+    bg: "bg-(--c-bg) text-(--s-fg) [--s-fg:var(--c-text)] [--s-muted:var(--c-muted)] [--s-accent:var(--c-primary)] [--s-btn:var(--c-btn)] [--s-on-btn:var(--c-on-btn)] [--s-line:var(--c-border)]",
+    surface: "bg-(--c-surface) text-(--s-fg) [--s-fg:var(--c-text)] [--s-muted:var(--c-muted)] [--s-accent:var(--c-primary)] [--s-btn:var(--c-btn)] [--s-on-btn:var(--c-on-btn)] [--s-line:var(--c-border)]",
+    tint: "bg-(--c-tint) text-(--s-fg) [--s-fg:var(--c-text)] [--s-muted:var(--c-muted)] [--s-accent:var(--c-primary)] [--s-btn:var(--c-btn)] [--s-on-btn:var(--c-on-btn)] [--s-line:var(--c-border)]",
     accent: "bg-(--c-primary) text-(--s-fg) [--s-fg:var(--c-on-primary)] [--s-muted:var(--c-on-primary)] [--s-accent:var(--c-on-primary)] [--s-btn:var(--c-on-primary)] [--s-on-btn:var(--c-primary)] [--s-line:color-mix(in_oklab,var(--c-on-primary)_35%,transparent)]",
     overlay: "text-(--s-fg) [--s-fg:#ffffff] [--s-muted:rgb(255_255_255/0.86)] [--s-accent:#ffffff] [--s-btn:#ffffff] [--s-on-btn:#111111] [--s-line:rgb(255_255_255/0.35)]",
     dark: "bg-(--c-dark) text-(--s-fg) [--s-fg:var(--c-on-dark)] [--s-muted:color-mix(in_oklab,var(--c-on-dark)_88%,var(--c-dark))] [--s-accent:var(--c-accent-on-dark)] [--s-btn:var(--c-accent-on-dark)] [--s-on-btn:var(--c-dark)] [--s-line:color-mix(in_oklab,var(--c-on-dark)_25%,transparent)]",

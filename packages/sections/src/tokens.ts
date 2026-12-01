@@ -42,6 +42,8 @@ export function tokensToCssVars(t: Tokens): Record<string, string> {
   return {
     "--c-primary": c.primary,
     "--c-on-primary": c.primaryContrast,
+    "--c-btn": c.button ?? c.primary,
+    "--c-on-btn": c.onButton ?? c.primaryContrast,
     "--c-secondary": c.secondary,
     "--c-accent": c.accent,
     "--c-bg": c.background,

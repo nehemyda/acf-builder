@@ -59,6 +59,7 @@ function snapFont(name: string, role: "heading" | "body"): FontName {
   const exact = (Object.keys(FONT_META) as FontName[]).find((f) => f.toLowerCase() === name.toLowerCase());
   if (exact) return exact;
   const serif = SERIF_HINT.test(name) && !/sans/i.test(name);
+  if (/round|comfortaa|fredoka|baloo|varela/i.test(name)) return (role === "heading" ? "Quicksand" : "Nunito") as FontName;
   if (role === "heading") return (serif ? "Playfair Display" : "Montserrat") as FontName;
   return (serif ? "Lora" : "Inter") as FontName;
 }
@@ -89,6 +90,9 @@ export function tokensFromReference(ref: SiteReference, fallback: Tokens): Token
   // Buttons/links must stand out from the page: a captured colour too close to the background is unusable
   // (e.g. a white button on a white page), so fall back or darken until it reads (≥ 3:1).
   const usable = (h?: string): h is string => ok(h) && contrast(h, background) >= 3;
+  // A light brand colour (yellow, mint…) can't be primary — primary is also used for text — but it can
+  // stay the button fill with dark labels, which is often the site's signature.
+  const lightButton = ok(c.primary) && !usable(c.primary) && contrast(c.primary, "#111111") >= 7 && luminance(c.primary) > 0.35 && contrast(c.primary, background) > 1.08 ? c.primary : undefined;
   let primary = usable(c.primary) ? c.primary : usable(c.dark) ? c.dark : fallback.colors.primary;
   for (let i = 0; i < 6 && contrast(primary, background) < 3; i++) primary = mix(primary, text, 0.25);
   const primaryContrast = contrast("#ffffff", primary) >= contrast("#111111", primary) ? "#ffffff" : "#111111";
@@ -111,6 +115,7 @@ export function tokensFromReference(ref: SiteReference, fallback: Tokens): Token
       border: mix(background, text, 0.14),
       dark,
       onDark: contrast("#ffffff", dark) >= 4.5 ? "#ffffff" : background,
+      ...(lightButton ? { button: lightButton, onButton: contrast(text, lightButton) >= 4.5 ? text : "#111111" } : {}),
     },
     fonts: { heading: snapFont(ref.fonts.heading, "heading"), body: snapFont(ref.fonts.body, "body") },
     radius: ref.imageRadius <= 3 ? "none" : nearestRadius(ref.imageRadius),

@@ -130,6 +130,30 @@ PRESETS.trades = {
   },
 };
 
+// Charity & non-profit: warm, hopeful, human; donate is always one click away (knowledge/13 nonprofit).
+PRESETS.nonprofit = {
+  colors: {
+    primary: "#0F6B5C", primaryContrast: "#FFFFFF", secondary: "#E6F2EF", accent: "#E8833A",
+    background: "#FFFFFF", surface: "#F6F3EE", text: "#1B2421", textMuted: "#56615D", border: "#E2DED6",
+  },
+  fonts: { heading: "Fraunces", body: "Nunito Sans" },
+  radius: "md", buttonStyle: "solid", imageStyle: "rounded",
+  mood: ["hopeful", "warm", "trustworthy"],
+  imageQueries: { hero: "volunteers helping community", about: "charity team volunteers portrait", gallery: "community volunteering event" },
+  plans: {
+    home: [P("hero", "split-image-right"), P("stats", "cards", "surface"), P("services_list", "cards-image"), P("about_split", "image-left"), P("testimonials", "grid", "surface"), P("cta_banner", "solid", "primary")],
+    programs: [P("hero", "centered-text", "surface"), P("services_list", "alternating-rows"), P("cta_banner", "solid", "primary")],
+    about: [P("hero", "centered-text", "surface"), P("about_split", "image-left"), P("stats", "cards", "surface"), P("team", "grid-photos"), P("cta_banner", "solid", "primary")],
+    "get-involved": [P("hero", "centered-text", "surface"), P("features_grid", "cards"), P("faq", "accordion", "surface"), P("cta_banner", "solid", "primary")],
+    donate: [P("hero", "centered-text", "surface"), P("features_grid", "icons-4col"), P("faq", "accordion", "surface"), P("cta_banner", "solid", "primary")],
+    team: [P("hero", "centered-text", "surface"), P("team", "grid-photos")],
+    gallery: [P("hero", "centered-text", "surface"), P("gallery", "grid")],
+    contact: [P("hero", "centered-text", "surface"), P("contact", "form-map")],
+    faq: [P("hero", "centered-text", "surface"), P("faq", "accordion")],
+    "*": LEGAL,
+  },
+};
+
 /** Style keywords → font pair (overrides industry default). */
 export function fontsForStyle(style: string[], fallback: Tokens["fonts"]): Tokens["fonts"] {
   const s = new Set(style);
