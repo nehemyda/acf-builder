@@ -99,7 +99,7 @@ export const EXEMPLARS: Exemplar[] = [
   {
     key: "strip-facts",
     role: "proof",
-    tags: ["info-strip", "edge-straddle", "proof", "facts", "dark-anchor"],
+    tags: ["info-strip", "edge-straddle", "proof", "facts", "dark-anchor", "trades", "licence"],
     background: "background",
     note: "Info strip directly after a hero: three verified facts on a dark rounded panel. Section pad none so it sits tight to the hero.",
     section: {
@@ -153,7 +153,7 @@ export const EXEMPLARS: Exemplar[] = [
   {
     key: "offer-bento",
     role: "offer",
-    tags: ["bento", "services", "offer", "grid", "mixed-tiles", "modern"],
+    tags: ["bento", "services", "offer", "grid", "mixed-tiles", "modern", "trades"],
     background: "surface",
     note: "Services as a bento: header row (heading left, link right), then a 3-column bento with a tall photo tile, an accent tile, a dark tile and plain tiles. Tiles differ in treatment.",
     section: {
@@ -269,7 +269,7 @@ export const EXEMPLARS: Exemplar[] = [
   {
     key: "proof-review-grid",
     role: "proof",
-    tags: ["testimonials", "reviews", "grid", "cards", "multiple-reviews"],
+    tags: ["testimonials", "reviews", "grid", "cards", "multiple-reviews", "trades"],
     background: "surface",
     note: "Several real reviews: heading with rating summary on the left (span 4), cards in a 2-col grid on the right (span 8), second card shifted down for rhythm.",
     section: {
@@ -320,7 +320,7 @@ export const EXEMPLARS: Exemplar[] = [
   {
     key: "process-steps",
     role: "process",
-    tags: ["process", "steps", "sequence", "numbers", "reassurance"],
+    tags: ["process", "steps", "sequence", "numbers", "reassurance", "trades", "estimate"],
     background: "surface",
     note: "Process: heading row, then 3 numbered steps as columns with a short accent bar each. Numbers only because it is a real sequence.",
     section: {
@@ -367,7 +367,7 @@ export const EXEMPLARS: Exemplar[] = [
   {
     key: "gallery-mosaic",
     role: "gallery",
-    tags: ["gallery", "mosaic", "photos", "mixed-ratios", "restaurant", "portfolio"],
+    tags: ["gallery", "mosaic", "photos", "mixed-ratios", "restaurant", "portfolio", "projects", "trades"],
     background: "background",
     note: "Mosaic gallery on a 12-col grid with mixed spans and aspects; one image shifted for rhythm. No captions unless they carry information.",
     section: {

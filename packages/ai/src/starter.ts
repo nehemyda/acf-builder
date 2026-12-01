@@ -53,11 +53,26 @@ function tokensFor(input: DesignInput, preset: IndustryPreset): Tokens {
  * ("goals.main"), not just the industry: a walk-in café that wants visits gets "Get directions",
  * not "Reserve a table".
  */
+/** The closing line used on the CTA band and above the footer. */
+export function closingLine(b: DesignInput["business"]): string {
+  const line =
+    b.industry === "law"
+      ? "Talk to an attorney today"
+      : b.industry === "restaurant"
+        ? "Come hungry. Leave happy."
+        : b.industry === "spa"
+          ? "Make time to slow down."
+          : b.industry === "trades"
+            ? "Need it fixed? We'll be there."
+            : `Ready to visit ${b.name}?`;
+  return line.slice(0, 80);
+}
+
 export function primaryCta(input: DesignInput, hasContact: boolean): { label: string; url: string } {
   const g = input.goals.main;
   const b = input.business;
   const contact = hasContact ? "/contact" : "/";
-  const booking = b.industry === "law" ? "Free consultation" : b.industry === "restaurant" ? "Reserve a table" : b.industry === "spa" ? "Book a treatment" : "Book appointment";
+  const booking = b.industry === "law" ? "Free consultation" : b.industry === "restaurant" ? "Reserve a table" : b.industry === "spa" ? "Book a treatment" : b.industry === "trades" ? "Get a free estimate" : "Book appointment";
   switch (g) {
     case "bookings":
       return { label: input.goals.bookingUrl ? (b.industry === "restaurant" ? "Reserve a table" : "Book now") : booking, url: input.goals.bookingUrl ?? contact };
@@ -197,7 +212,7 @@ export function starterDesign(input: DesignInput): DesignSpec {
         return { title: "Frequently asked questions", items: faqs.length >= 2 ? faqs : [...faqs, { question: N("a common question").slice(0, 140), answer: N("its answer") }, { question: N("another question").slice(0, 140), answer: N("its answer") }].slice(0, Math.max(2, faqs.length)) };
       case "cta_banner":
         return {
-          title: b.industry === "law" ? "Talk to an attorney today" : b.industry === "restaurant" ? "Come hungry. Leave happy." : b.industry === "spa" ? "Make time to slow down." : `Ready to visit ${b.name}?`.slice(0, 80),
+          title: closingLine(b),
           text: b.phone ? `Call ${b.phone} or reach us online.` : undefined,
           cta,
           image: variant === "image-bg" ? photos.pick(["product", "location"], preset.imageQueries.hero, b.name) : undefined,
@@ -267,16 +282,12 @@ export function starterDesign(input: DesignInput): DesignSpec {
         background: "dark",
         fields: {
           about: clip(b.tagline ?? b.about, 200),
-          columns: [
-            { title: "Pages", links: input.pages.slice(0, 8).map((p) => ({ label: p.title, url: p.slug === "home" ? "/" : `/${p.slug}` })) },
-            {
-              title: "Contact",
-              links: [
-                ...(b.phone ? [{ label: b.phone.slice(0, 40), url: `tel:${b.phone.replace(/[^+\d]/g, "")}` }] : []),
-                ...(b.email ? [{ label: b.email.slice(0, 40), url: `mailto:${b.email}` }] : []),
-              ],
-            },
-          ],
+          // No closing band by default: every page already ends with its own call to action.
+          address: clip(b.address, 200),
+          phone: clip(b.phone, 30),
+          email: clip(b.email, 120),
+          hours: b.hours.slice(0, 7).map((h) => ({ days: h.days.slice(0, 40), time: h.time.slice(0, 40) })),
+          columns: [{ title: "Explore", links: input.pages.slice(0, 8).map((p) => ({ label: p.title.slice(0, 40), url: p.slug === "home" ? "/" : `/${p.slug}` })) }],
           social: input.social
             .map((s) => ({ platform: socialPlatform(s.platform), url: s.url }))
             .filter((s): s is { platform: NonNullable<ReturnType<typeof socialPlatform>>; url: string } => Boolean(s.platform))

@@ -14,6 +14,11 @@ const mailer = nodemailer.createTransport({
   secure: false,
 });
 
+/** One email (public form "continue later", set-password links). Throws so Temporal retries. */
+export async function sendEmail(mail: { to: string; subject: string; text: string }): Promise<void> {
+  await mailer.sendMail({ from: process.env.MAIL_FROM ?? "ACF Builder <no-reply@acfb.localhost>", to: mail.to, subject: mail.subject, text: mail.text });
+}
+
 export async function loadProject(projectId: string): Promise<{ status: ProjectStatus; previousStatus: ProjectStatus | null }> {
   const p = await db.query.projects.findFirst({ where: eq(projects.id, projectId) });
   if (!p) throw new Error(`Project ${projectId} not found`);
@@ -33,7 +38,9 @@ export async function applyTransition(input: { projectId: string; from: ProjectS
   // "Approve & build" skips client review: allowed only when client approval is OFF for this
   // project, and it must name the design version it locks for the build.
   if (from === "design_internal_review" && req.to === "design_approved") {
-    const { required } = await clientApprovalRequired(projectId);
+    // A clone ("keep my current website design") has no design review: the system approves it.
+    const clone = req.actorType === "system" && req.meta?.clone === true;
+    const { required } = clone ? { required: false } : await clientApprovalRequired(projectId);
     if (required) throw ApplicationFailure.nonRetryable("This project needs the client's approval. Send the preview to the client, or turn client approval off first.", "InvalidTransition");
     if (!designId) throw ApplicationFailure.nonRetryable("Approve & build needs the design version to lock.", "InvalidTransition");
   }

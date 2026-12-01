@@ -187,6 +187,14 @@ export const SECTION_FIELDS = {
   composed: ComposedFields,
   footer: z.object({
     about: text(200).optional(),
+    /** Closing band above the footer columns: a short line + the site's main action. */
+    ctaHeading: text(80).optional(),
+    cta: Cta.optional(),
+    /** Contact block (local businesses repeat these in the footer). */
+    address: text(200).optional(),
+    phone: text(30).optional(),
+    email: text(120).optional(),
+    hours: z.array(z.object({ days: text(40), time: text(40) })).max(7).default([]),
     columns: z
       .array(z.object({ title: z.string().min(1).max(30), links: z.array(z.object({ label: z.string().min(1).max(40), url: z.string().min(1).max(300) })).max(8) }))
       .max(3),

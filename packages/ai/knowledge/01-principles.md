@@ -7,7 +7,7 @@
 
 ## Spacing (8-point scale)
 - Use only these values: **4, 8, 12, 16, 24, 32, 48, 64, 96, 128, 160**.
-- **Section padding:** 96–128 on desktop, 48–64 on mobile. Use 160 for one or two "breathing" moments per page. The dealt density card shifts this range: `airy` 128–160, `compact` 64–96.
+- **Section padding:** 96–128 on desktop, 48–64 on mobile. Use 160 for one "breathing" moment per page, never as the default (14-craft). The dealt density card shifts this range: `airy` 128–160, `compact` 64–96.
 - **Proximity:**
   - Space between groups is at least 2× the space inside a group.
   - Label to heading: 8–12. Heading to body: 16–24. Body to CTA: 24–32. Block to block: 48–64.

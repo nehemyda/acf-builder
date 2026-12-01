@@ -27,7 +27,11 @@ import { starterDesign } from "../starter";
 import { briefJson, Session, type GenerateResult } from "../gemini";
 import { describeCards, dealDirection, TYPE_CARDS, type Cards } from "./direction";
 import { pickExemplars } from "./exemplars";
-import { knowledge, knowledgeVersion } from "./knowledge";
+import { blueprint, knowledge, knowledgeVersion } from "./knowledge";
+import { applyRhythm } from "./rhythm";
+import { cloneDirection, nearestBackground, tokensFromReference, type SiteReference } from "./clone";
+import type { PromptImage } from "../gemini";
+import { contentRequirements, itemsFor, missingItems, packageRows, pageHolds, type Holds } from "./coverage";
 import { normalizeComposed } from "./normalize";
 import { OUTPUT_FORMAT, parseWire } from "./wire";
 
@@ -43,6 +47,8 @@ export interface V2Options {
   stock?: boolean;
   onlyPage?: string;
   base?: DesignSpec;
+  /** Clone mode: the client's current website, rebuilt section by section with new copy. */
+  reference?: SiteReference;
   /** Progress callback (activity heartbeats / logs). */
   onStep?: (step: string) => void;
 }
@@ -152,7 +158,7 @@ function planWire(slugs: string[]) {
             role: z.enum(SECTION_ROLES),
             background: z.enum(BACKGROUNDS),
             brief: z.string().describe("Composition brief: construction/recipe, focal element, column split, overlap, motion (≤ 60 words)"),
-            content: z.string().describe("Which real facts and copy from the client brief go here (≤ 60 words)"),
+            content: z.string().describe("Every real fact, list item and piece of copy from the client brief that goes here (≤ 100 words)"),
           }),
         ),
       }),
@@ -189,6 +195,72 @@ function starterSectionFor(starter: DesignSpec, slug: string, types: PageSection
   return undefined;
 }
 
+/* ---------- clone: plan a page from the current site's blocks ---------- */
+
+const RefPlanWire = z.object({
+  title: z.string(),
+  sections: z.array(
+    z.object({
+      block: z.number().describe("Block number from the current site"),
+      kind: z.enum(["composed", ...LIBRARY_KINDS]),
+      role: z.enum(SECTION_ROLES),
+      brief: z.string().describe("The block's layout, precisely: column split, alignment, image placement, number of items, buttons (≤ 60 words)"),
+      content: z.string().describe("Which real facts from the client brief go here — new copy on the block's topic (≤ 100 words)"),
+    }),
+  ),
+});
+
+async function planFromReference(
+  ai: Session,
+  rp: SiteReference["pages"][number],
+  input: DesignInput,
+  brief: string,
+  directionText: string,
+  tokens: Tokens,
+): Promise<{ page: z.infer<ReturnType<typeof planWire>>["pages"][number]; images: PromptImage[] } | null> {
+  const blocks = rp.blocks.slice(0, 10);
+  try {
+    const r = await ai.object(
+      RefPlanWire,
+      knowledge("page"),
+      {
+        text: `We are rebuilding the client's CURRENT website page "${rp.title}" (${rp.url}) as our page /${rp.slug}: same layout, new content.
+The attached images are its section blocks, in order (image 1 = block 0, …):
+${blocks.map((b, i) => `- Block ${i} (${b.height}px tall, background ${b.bg}): ${b.outline}`).join("\n")}
+
+Design direction:
+${directionText}
+
+Required content per page (the client's own lists; never drop items or prices):
+${contentRequirements(input, [rp.slug])}
+
+Plan one section per block, in the same order. Skip only blocks that are cookie notices, pop-ups, empty spacers or duplicated navigation.
+The first section is role "hero". kind "composed" for almost everything; "contact" for a contact form/map block; "faq" for an FAQ accordion with 3+ real FAQs; "menu_pricing" for a real menu/price list.
+Brief: describe the block's layout so a designer can recreate it. Content: the facts from the client brief that this block should present (the old site's words are only a hint of the topic; never reuse them).
+
+Client brief (JSON):
+${brief}`,
+        images: blocks.map((b) => b.png),
+      },
+    );
+    const sections: PlannedSection[] = [];
+    const images: PromptImage[] = [];
+    for (const s of r.sections) {
+      const b = blocks[s.block];
+      if (!b) continue;
+      sections.push({ kind: s.kind, role: s.role, background: nearestBackground(b.bg, tokens), brief: s.brief, content: s.content });
+      images.push(b.png);
+    }
+    if (!sections.length) return null;
+    if (sections[0]!.role !== "hero") sections[0]!.role = "hero";
+    // Page names come from the CC form, never the old site's <title> ("About | Old Name").
+    const title = input.pages.find((p) => p.slug === rp.slug)?.title ?? r.title;
+    return { page: { slug: rp.slug, title, sections }, images };
+  } catch {
+    return null;
+  }
+}
+
 /* ---------- main ---------- */
 
 export async function generateDesignV2(input: DesignInput, opts: V2Options = {}): Promise<V2Result> {
@@ -207,6 +279,23 @@ export async function generateDesignV2(input: DesignInput, opts: V2Options = {})
   if (reuse?.direction) {
     direction = reuse.direction;
     tokens = reuse.tokens;
+  } else if (opts.reference) {
+    // Clone: style comes from the current site, not from the deck.
+    const seed = opts.seed ?? Math.floor(Math.random() * 2 ** 31);
+    tokens = tokensFromReference(opts.reference, starter.tokens);
+    const cards = dealDirection({
+      industry: `${input.business.industry} ${input.business.industryLabel}`,
+      clientPhotos: input.photos.length,
+      stock: opts.stock ?? false,
+      style: input.brand.style,
+      history: [],
+      seed,
+    });
+    cards.mask = tokens.mask ?? cards.mask;
+    cards.motion = "calm";
+    cards.density = tokens.spacing === "spacious" ? "airy" : tokens.spacing === "compact" ? "compact" : "balanced";
+    direction = cloneDirection(opts.reference, cards, seed, knowledgeVersion());
+    step(`clone: style from ${opts.reference.url} (${tokens.fonts.heading} / ${tokens.fonts.body}, ${tokens.colors.primary})`);
   } else {
     const seed = opts.seed ?? Math.floor(Math.random() * 2 ** 31);
     const cards = dealDirection({
@@ -296,10 +385,23 @@ Page rhythm: ${direction.rhythm}
 Convention broken: ${direction.brokenConvention}`;
 
   /* 4: page plan */
-  const planSlugs = opts.onlyPage ? [opts.onlyPage] : slugs;
+  const allPlanSlugs = opts.onlyPage ? [opts.onlyPage] : slugs;
+  // Clone: pages found on the current site are planned block by block from its screenshots.
+  const refImages = new WeakMap<PlannedSection, PromptImage>();
+  const refPlanned: z.infer<ReturnType<typeof planWire>>["pages"] = [];
+  if (opts.reference) {
+    for (const rp of opts.reference.pages.filter((p) => allPlanSlugs.includes(p.slug))) {
+      step(`clone: planning /${rp.slug} from ${rp.blocks.length} blocks`);
+      const planned = await planFromReference(ai, rp, input, brief, directionText, tokens);
+      if (!planned) continue;
+      refPlanned.push(planned.page);
+      planned.page.sections.forEach((ps, i) => refImages.set(ps, planned.images[i]!));
+    }
+  }
+  const planSlugs = allPlanSlugs.filter((s) => !refPlanned.some((p) => p.slug === s));
   step("planning pages");
   let plan: z.infer<ReturnType<typeof planWire>> | null = null;
-  try {
+  if (planSlugs.length) try {
     plan = await ai.object(
       planWire(planSlugs),
       knowledge("page"),
@@ -315,7 +417,14 @@ Section kinds:
 - "contact": contact details, hours, map and form (contact page; optional on home).
 Roles: ${SECTION_ROLES.join(", ")}. Backgrounds: background, surface, primary (accent colour), dark (anchor).
 
-Rules: home 6–9 sections, other pages 3–6. The first section of every page is role "hero" (inner pages: a shorter hero).
+Industry blueprint — what a strong ${input.business.industryLabel} site contains (cover these with the client's real facts; the look comes from the direction):
+${blueprint(input.business.industry)}
+
+Required content per page (the client's own lists; never drop items or prices):
+${contentRequirements(input, planSlugs)}
+
+Rules: home 7–10 sections, other pages 4–7. The first section of every page is role "hero" (inner pages: a shorter hero).
+Depth (14-craft): every fact in the brief is used on some page; list pages show every item with its details; no page is a teaser. Use at least three different constructions per page.
 Follow the rhythm rules: neighbours differ in ≥2 of alignment / columns / surface / media; 1–3 dark or primary sections per page; never two identical patterns in a row.
 Each brief names a concrete construction (see the node vocabulary patterns), the focal element and the motion; each content note names the real facts used.
 ${opts.instructions ? `\nAdmin instructions (follow these): ${opts.instructions}` : ""}
@@ -327,6 +436,13 @@ Based on the above, plan the pages.`,
     );
   } catch (e) {
     issues.push({ level: "warning", path: "plan", message: `Page plan failed; used the starter page structure (${(e as Error).message.slice(0, 100)})` });
+  }
+  if (refPlanned.length) {
+    plan = {
+      headerVariant: plan?.headerVariant ?? starter.global.header.variant,
+      footerVariant: plan?.footerVariant ?? starter.global.footer.variant,
+      pages: [...refPlanned, ...(plan?.pages ?? [])],
+    } as z.infer<ReturnType<typeof planWire>>;
   }
 
   const basePages = opts.base?.pages ?? starter.pages;
@@ -371,6 +487,7 @@ Based on the above, plan the pages.`,
         instructions: opts.instructions,
         cards: direction.cards,
         issues,
+        reference: refImages.get(ps),
       });
       if (fields) return { id: j.id, type: "composed", variant: "custom", background: ps.background, fields } as PageSectionT;
       const fb = starterSectionFor(starter, j.slug, ROLE_FALLBACK[ps.role]);
@@ -396,6 +513,41 @@ Based on the above, plan the pages.`,
     }
     const sections = jobs.map((j, k) => (j.slug === slug ? results[k] : null)).filter((s): s is PageSectionT => Boolean(s));
     pages.push({ slug, title: (pp.title || starterPage.title).slice(0, 40), seo: starterPage.seo, sections });
+  }
+
+  // Coverage: a list page (Treatments, Team, Menu…) must show the client's whole list. If the model
+  // left items out, add the structured list from the starter design (non-AI fallback).
+  const REPAIR: Record<Holds, PageSectionT["type"][]> = { services: ["services_list"], team: ["team"], menu: ["menu_pricing"], packages: ["services_list"], areas: [] };
+  for (let i = 0; i < pages.length; i++) {
+    const p = pages[i]!;
+    const h = pageHolds(p.slug);
+    if (!h || !pagePlans.has(p.slug)) continue;
+    const items = itemsFor(input, h);
+    const miss = items.length ? missingItems(p, items) : [];
+    if (!miss.length) continue;
+    const found = starterSectionFor(starter, p.slug, REPAIR[h]);
+    // Packages reuse the price-list section with the client's packages as rows.
+    const add =
+      found && h === "packages"
+        ? ({ ...found, variant: "list-with-price", fields: { ...(found.fields as object), title: "Packages", intro: undefined, items: packageRows(input) } } as PageSectionT)
+        : found;
+    if (add) {
+      const sections = [...p.sections];
+      sections.splice(Math.min(1, sections.length), 0, { ...add, id: `sec_${add.type}_coverage` } as PageSectionT);
+      pages[i] = { ...p, sections };
+    }
+    issues.push({
+      level: "warning",
+      path: `pages.${p.slug}`,
+      message: `${miss.length} of ${items.length} ${h} were missing on /${p.slug} (${miss.slice(0, 4).map((m) => m.name).join(", ")})${add ? "; added the full list" : ""}`,
+    });
+    step(`coverage: ${miss.length} ${h} missing on /${p.slug}${add ? " → added the full list" : ""}`);
+  }
+
+  // Craft guardrails: one xl band per page, the signature mask on ≤ 2 images per page.
+  for (let i = 0; i < pages.length && !opts.reference; i++) {
+    const r = applyRhythm(pages[i]!);
+    if (r.padFixed || r.masksFixed) step(`rhythm /${pages[i]!.slug}: ${r.padFixed} xl → lg, ${r.masksFixed} images → soft`);
   }
 
   const candidate: DesignSpec = {
@@ -439,12 +591,14 @@ interface SectionJob {
   instructions?: string;
   cards: Cards;
   issues: SpecIssue[];
+  /** Clone mode: screenshot of the matching block on the client's current website. */
+  reference?: PromptImage;
 }
 
 export async function designSection(ai: Session, job: SectionJob, fix?: { previous: unknown; problems: string[] }): Promise<ComposedFields | null> {
   const ps = job.section;
   const hints = [ps.role, job.cards.hero, job.cards.layout, job.cards.motif, job.cards.mask, ...ps.brief.toLowerCase().split(/[^a-z-]+/)];
-  const ex = pickExemplars(ps.role, hints, 3);
+  const ex = job.reference ? [] : pickExemplars(ps.role, hints, 3);
   const exText = ex
     .map((e) => `### Reference: ${e.key} (section background: ${e.background})\n${e.note}\n${JSON.stringify(e.section)}`)
     .join("\n\n");
@@ -463,8 +617,16 @@ Section background: ${ps.background} (text colours switch automatically)
 Composition brief: ${ps.brief}
 Content to use: ${ps.content}
 
-## Reference sections — structure only. Never copy their ‹placeholder› words, and do not reuse their exact layout; adapt to the brief.
-${exText}
+${
+    job.reference
+      ? `## Reference layout — this section on the client's CURRENT website (attached image)
+Recreate its structure closely with the node vocabulary: the same column split and alignment, where images sit and their proportions,
+the number of cards/items, button placement, background treatment and approximate height. Match image corners to the screenshot
+(square → radius "none", rounded → "soft"). Write ALL text new from the client facts — never copy the screenshot's wording, names,
+prices or claims; the screenshot only tells you the layout and the topic.`
+      : `## Reference sections — structure only. Never copy their ‹placeholder› words, and do not reuse their exact layout; adapt to the brief.
+${exText}`
+  }
 
 ## Client facts (the only facts you may use)
 ${job.brief}
@@ -473,6 +635,7 @@ Client photos you may use as "img" (id): ${job.photos.length ? job.photos.join("
 Site links: ${job.links.join(", ")}
 Main action (the client's goal — use exactly this for the primary button, never an action the business doesn't offer): "${job.primaryAction.label}" → ${job.primaryAction.url}${job.instructions ? `\nAdmin instructions: ${job.instructions}` : ""}
 ${fix ? `\n## Your previous attempt had problems — fix them\n${fix.problems.map((p) => `- ${p}`).join("\n")}\nPrevious attempt: ${JSON.stringify(fix.previous).slice(0, 6000)}\n` : ""}
+Craft (14-craft): pad "lg" unless this is the page's one breathing moment; radius "mask" only on this page's feature image, other images "soft" or "none"; write full supporting copy (descriptions of 1–3 sentences per item, every fact named in "Content to use").
 Based on the above, design this one section as a flat node list (ids n1, n2…, parents before children).
 Real copy only: write finished, specific copy in the business's voice; missing facts → [[NEEDS CONTENT: …]].`;
 
@@ -480,10 +643,8 @@ Real copy only: write finished, specific copy in the business's voice; missing f
   let lastWire: unknown = null;
   for (let attempt = 0; attempt < (fix ? 1 : 2); attempt++) {
     try {
-      const raw = await ai.json(
-        knowledge("section"),
-        `${attempt === 0 ? prompt : `${prompt}\n\n## Your previous attempt was invalid — fix these problems\n${lastProblems.map((p) => `- ${p}`).join("\n")}`}\n\n${OUTPUT_FORMAT}`,
-      );
+      const text = `${attempt === 0 ? prompt : `${prompt}\n\n## Your previous attempt was invalid — fix these problems\n${lastProblems.map((p) => `- ${p}`).join("\n")}`}\n\n${OUTPUT_FORMAT}`;
+      const raw = await ai.json(knowledge("section"), job.reference ? { text, images: [job.reference] } : text);
       const wire = parseWire(raw);
       lastWire = wire;
       const r = normalizeComposed(wire, ps.role, job.photoIds);

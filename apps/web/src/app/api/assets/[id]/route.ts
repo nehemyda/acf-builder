@@ -1,6 +1,7 @@
 import { assets, db, eq, sql, withDbContext } from "@acfb/db";
 import { verifyPreviewToken } from "@acfb/shared/sign";
 import { getAccessibleProject, getCurrentUser } from "@/lib/session";
+import { currentGrant } from "@/lib/intake";
 import { getObject } from "@/lib/storage";
 
 export async function GET(req: Request, ctx: RouteContext<"/api/assets/[id]">) {
@@ -14,13 +15,17 @@ export async function GET(req: Request, ctx: RouteContext<"/api/assets/[id]">) {
     : undefined;
   if (claims && !org) return new Response("Not found", { status: 404 });
   const load = () => db.query.assets.findFirst({ where: eq(assets.id, id) });
-  const a = org ? await withDbContext({ orgId: org }, load) : await load();
+  // Public form visitor (no account): may see their own draft's uploads.
+  const u = claims ? null : await getCurrentUser();
+  const grant = !claims && !u ? await currentGrant() : null;
+  const a = org ? await withDbContext({ orgId: org }, load) : grant ? await withDbContext({ orgId: grant.orgId }, load) : await load();
   if (!a) return new Response("Not found", { status: 404 });
 
   if (claims) {
     if (claims.p !== a.projectId) return new Response("Not found", { status: 404 });
+  } else if (grant) {
+    if (a.projectId !== grant.projectId) return new Response("Not found", { status: 404 });
   } else {
-    const u = await getCurrentUser();
     if (!u) return new Response("Not signed in", { status: 401 });
     if (!(await getAccessibleProject(u, a.projectId))) return new Response("Not found", { status: 404 });
   }

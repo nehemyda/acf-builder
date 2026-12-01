@@ -65,6 +65,8 @@ Pairs are display / body, from Google Fonts. The deck keeps a larger pool and ro
 
 ## Fit rules (the deck enforces these; you respect them)
 - **Medical, legal and finance** never get `dark-first`, `energetic`, `cut` or `poster`, unless the client's brand is explicitly bold.
+- **Trades and home services** never get `arch`, `pill` or `circle` masks or classic/high-contrast serif type: sturdy and direct reads as competent.
+- **Calm, sensory businesses** (spa, wellness, salon, beauty, yoga, florist) get serif or humanist type, `calm` or `editorial` motion, no `poster`, `color-block`, `compact`, `oversized-numerals` or `color-blocks`, unless the client's brand is explicitly bold.
 - **Weak photos** (fewer than 3 usable client or stock photos) remove `full-bleed` and `collage`.
 - **Client brand colours** override palette hues. The palette card decides only how those colours are distributed.
 - **History:** the same org never receives the same hero + palette + type card combination twice in a row. No single card may appear in more than 2 of the org's last 5 designs.

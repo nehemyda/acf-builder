@@ -37,6 +37,7 @@ import {
   type DesignIssue,
 } from "@acfb/db";
 import { getObjectBytes, putObject } from "./storage";
+import { captureSite, importPhotos } from "./clone/capture";
 
 const APP_URL = process.env.APP_URL ?? "http://localhost:3000";
 export const SCREEN_WIDTHS = [1440, 768, 375] as const;
@@ -52,7 +53,8 @@ export interface CreateDesignInput {
   actorId?: string | null;
 }
 
-export type CreateDesignResult = { ok: true; designId: string; usedAi: boolean } | { ok: false; error: string; designId?: string };
+/** clone: built from the client's current website ("Keep my current design") — goes straight to build. */
+export type CreateDesignResult = { ok: true; designId: string; usedAi: boolean; clone?: boolean } | { ok: false; error: string; designId?: string };
 
 function toUsage(u: AiUsageTotals, step = "design"): AiUsage {
   return {
@@ -111,6 +113,7 @@ export async function createDesignVersion(input: CreateDesignInput): Promise<Cre
     let spec: DesignSpec;
     let issues: DesignIssue[] = [];
     let usage: AiUsage | undefined;
+    let clone = false;
 
     if (input.mode === "content") {
       if (!useAi) throw new Error("Applying content changes needs Gemini. Add GEMINI_API_KEY and AI_MODEL_DESIGN to .env.");
@@ -225,6 +228,23 @@ export async function createDesignVersion(input: CreateDesignInput): Promise<Cre
           .set(o.done ? { resolvedAt: at, resolvedInDesignId: row.id, aiOutcome } : { designId: row.id, round: project.revisionRound, aiOutcome })
           .where(eq(designComments.id, c.id));
       }
+    } else if (useAi && process.env.DESIGN_ENGINE !== "v1" && brief.clone && (input.mode === "new" || input.mode === "regenerate") && !input.onlyPage) {
+      // "Keep my current website design": capture the live site, import its photos, rebuild it with new copy.
+      const cap = await captureSite(brief.clone.url, brief.pages);
+      if (!cap.reference.pages.length) throw new Error(`Couldn't read the current website at ${brief.clone.url}`);
+      const imported = await importPhotos(project, cap.photos);
+      const res = await generateDesignV2({ ...brief, photos: [...brief.photos, ...imported] }, {
+        instructions: input.instructions,
+        reference: cap.reference,
+        stock: Boolean(process.env.PEXELS_API_KEY || process.env.UNSPLASH_ACCESS_KEY),
+      });
+      spec = res.spec;
+      issues = [
+        { level: "warning", path: "", message: `Rebuilt from the current website ${cap.reference.url}: ${cap.reference.pages.map((p) => `/${p.slug}`).join(", ")} (${imported.length} photos imported). New copy written from the CC form.` },
+        ...res.issues,
+      ];
+      usage = toUsage(res.usage);
+      clone = true;
     } else if (useAi && process.env.DESIGN_ENGINE !== "v1") {
       // Design Engine v2: Gemini designs the layouts (docs/08). History keeps clients' sites different.
       const res = await generateDesignV2(brief, {
@@ -263,11 +283,11 @@ export async function createDesignVersion(input: CreateDesignInput): Promise<Cre
         action: input.mode === "revise" ? "design.revised" : input.mode === "content" ? "design.content_updated" : "design.generated",
         entityType: "project",
         entityId: project.id,
-        after: { designId: row.id, version: row.version, source, pages: spec.pages.length },
+        after: { designId: row.id, version: row.version, source, pages: spec.pages.length, clone },
         meta: { mode: input.mode, instructions: input.instructions ?? null, onlyPage: input.onlyPage ?? null, usage: usage ?? null },
       });
     });
-    return { ok: true, designId: row.id, usedAi: useAi };
+    return { ok: true, designId: row.id, usedAi: useAi, clone };
   } catch (e) {
     const error = (e as Error).message.slice(0, 1000);
     await db.update(designs).set({ status: "failed", error }).where(eq(designs.id, row.id));

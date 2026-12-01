@@ -84,6 +84,52 @@ export const PRESETS: Record<string, IndustryPreset> = {
   },
 };
 
+// Spa & wellness: calm, natural, unhurried (knowledge/07: light serif display, soft masks, whitespace).
+PRESETS.spa = {
+  colors: {
+    primary: "#3F5B4F", primaryContrast: "#FFFFFF", secondary: "#D9C8B4", accent: "#B98B5E",
+    background: "#FBF8F3", surface: "#F1EBE2", text: "#1F2A25", textMuted: "#5C6660", border: "#E3DACD",
+  },
+  fonts: { heading: "Cormorant Garamond", body: "Work Sans" },
+  radius: "lg", buttonStyle: "pill", imageStyle: "rounded",
+  mood: ["calm", "natural", "restorative"],
+  imageQueries: { hero: "calm spa treatment room natural light", about: "massage therapist hands spa", gallery: "spa interior sauna relaxation" },
+  plans: {
+    home: [P("hero", "full-bg-image"), P("about_split", "image-right", "surface"), P("services_list", "cards-image"), P("testimonials", "slider", "surface"), P("gallery", "grid"), P("cta_banner", "image-bg")],
+    treatments: [P("hero", "centered-text", "surface"), P("services_list", "list-with-price"), P("faq", "two-column", "surface"), P("cta_banner", "solid", "primary")],
+    about: [P("hero", "centered-text", "surface"), P("about_split", "image-left"), P("stats", "inline", "surface"), P("cta_banner", "solid", "primary")],
+    team: [P("hero", "centered-text", "surface"), P("team", "cards-bio"), P("testimonials", "grid", "surface"), P("cta_banner", "solid", "primary")],
+    packages: [P("hero", "centered-text", "surface"), P("services_list", "alternating-rows"), P("cta_banner", "solid", "primary")],
+    gallery: [P("hero", "centered-text", "surface"), P("gallery", "masonry")],
+    contact: [P("hero", "centered-text", "surface"), P("contact", "form-map")],
+    faq: [P("hero", "centered-text", "surface"), P("faq", "accordion")],
+    "*": LEGAL,
+  },
+};
+
+// Trades & home services: sturdy, direct, phone-first (knowledge/13 trades).
+PRESETS.trades = {
+  colors: {
+    primary: "#1F4E79", primaryContrast: "#FFFFFF", secondary: "#E8EEF3", accent: "#F2A900",
+    background: "#FFFFFF", surface: "#F3F5F7", text: "#14202B", textMuted: "#55626E", border: "#DDE3E8",
+  },
+  fonts: { heading: "Bricolage Grotesque", body: "Public Sans" },
+  radius: "sm", buttonStyle: "solid", imageStyle: "rounded",
+  mood: ["dependable", "direct", "local"],
+  imageQueries: { hero: "plumber van technician at work", about: "trades crew team portrait", gallery: "finished home repair work" },
+  plans: {
+    home: [P("hero", "split-image-right"), P("trust_bar", "badges-text", "surface"), P("services_list", "cards-image"), P("features_grid", "icons-4col"), P("testimonials", "grid", "surface"), P("faq", "two-column"), P("cta_banner", "solid", "primary")],
+    services: [P("hero", "centered-text", "surface"), P("services_list", "alternating-rows"), P("faq", "accordion", "surface"), P("cta_banner", "solid", "primary")],
+    "service-areas": [P("hero", "centered-text", "surface"), P("features_grid", "cards"), P("cta_banner", "solid", "primary")],
+    about: [P("hero", "centered-text", "surface"), P("about_split", "image-left"), P("stats", "cards", "surface"), P("team", "grid-photos"), P("cta_banner", "solid", "primary")],
+    projects: [P("hero", "centered-text", "surface"), P("gallery", "grid")],
+    reviews: [P("hero", "centered-text", "surface"), P("testimonials", "grid")],
+    contact: [P("hero", "centered-text", "surface"), P("contact", "form-map")],
+    faq: [P("hero", "centered-text", "surface"), P("faq", "accordion")],
+    "*": LEGAL,
+  },
+};
+
 /** Style keywords → font pair (overrides industry default). */
 export function fontsForStyle(style: string[], fallback: Tokens["fonts"]): Tokens["fonts"] {
   const s = new Set(style);

@@ -14,6 +14,7 @@ import {
 } from "@acfb/industries";
 import type { FieldReviewNote } from "@acfb/db/schema";
 import { saveDraft, saveStaffContentEdit, submitForm } from "@/app/portal/actions";
+import { guestSaveDraft, guestSubmit } from "@/app/start/[org]/actions";
 import { Button, Card, ProgressBar } from "@/components/ui";
 import { cn } from "@/lib/utils";
 import { FieldInput } from "./field-input";
@@ -29,10 +30,13 @@ export function CCFormWizard({
   projectId: string;
   initialAnswers: Answers;
   reviewNotes: FieldReviewNote[];
-  /** "staff": edit after submission from the dashboard — no autosave; "Save changes" makes a new version. */
-  mode?: "client" | "staff";
+  /** "staff": edit after submission from the dashboard — no autosave; "Save changes" makes a new version.
+   *  "guest": the public form (/start/<agency>) — no account yet; access via the signed intake cookie. */
+  mode?: "client" | "staff" | "guest";
 }) {
   const staffMode = mode === "staff";
+  const guest = mode === "guest";
+  const save_ = guest ? guestSaveDraft : saveDraft;
   const [unsaved, setUnsaved] = useState(false);
   const [staffSaved, setStaffSaved] = useState<{ version: number; changed: string[] } | null>(null);
   const [staffSaving, startStaffSave] = useTransition();
@@ -57,7 +61,7 @@ export function CCFormWizard({
     if (!dirty.current || staffMode) return;
     setSave("saving");
     const t = setTimeout(async () => {
-      const res = await saveDraft(projectId, answers);
+      const res = await save_(projectId, answers);
       if (res.ok) {
         setSave("saved");
         setSaveErr(null);
@@ -67,7 +71,7 @@ export function CCFormWizard({
       }
     }, 1000);
     return () => clearTimeout(t);
-  }, [answers, projectId, staffMode]);
+  }, [answers, projectId, staffMode, save_]);
 
   // Staff mode: warn before leaving with unsaved edits.
   useEffect(() => {
@@ -329,8 +333,13 @@ export function CCFormWizard({
                 startSubmit(async () => {
                   setSubmitErr(null);
                   // Make sure the latest answers are saved before freezing them.
-                  const saved = await saveDraft(projectId, answers);
+                  const saved = await save_(projectId, answers);
                   if (!saved.ok) return setSubmitErr(saved.error);
+                  if (guest) {
+                    const g = await guestSubmit(projectId);
+                    if (!g.ok) return setSubmitErr(g.error);
+                    return router.push(g.next);
+                  }
                   const res = await submitForm(projectId);
                   if (res && !res.ok) return setSubmitErr(res.error);
                   router.refresh();

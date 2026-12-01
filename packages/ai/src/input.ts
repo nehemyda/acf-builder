@@ -36,6 +36,8 @@ export interface DesignInput {
   industry: Record<string, unknown>;
   social: { platform: string; url: string }[];
   photos: Photo[];
+  /** "Keep my current website design": rebuild this site's look with new content (no design review). */
+  clone?: { url: string };
   /** Answer keys the client asked AI to write. */
   aiWrite: string[];
 }
@@ -161,5 +163,6 @@ export function buildDesignInput(a: Answers): DesignInput {
     social: rows(a["extras.social"]).map((r) => ({ platform: str(r.platform) ?? "", url: str(r.url) ?? "" })).filter((s) => s.url),
     photos,
     aiWrite,
+    clone: a["site.mode"] === "clone" && typeof a["site.cloneUrl"] === "string" && a["site.cloneUrl"].trim() ? { url: a["site.cloneUrl"].trim() } : undefined,
   };
 }

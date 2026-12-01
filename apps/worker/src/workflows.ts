@@ -19,7 +19,7 @@ const { loadProject, applyTransition } = wf.proxyActivities<typeof activities>({
 
 // Design generation creates rows and calls the AI — no automatic retries.
 const { createDesignVersion } = wf.proxyActivities<typeof activities>({
-  startToCloseTimeout: "15 minutes",
+  startToCloseTimeout: "25 minutes",
   heartbeatTimeout: "40 seconds",
   retry: { maximumAttempts: 1 },
 });
@@ -141,6 +141,17 @@ export async function qaWorkflow({ projectId, actorId }: { projectId: string; ac
   }
 }
 
+/* ---------------- Email (web app has no SMTP of its own) ---------------- */
+
+const { sendEmail } = wf.proxyActivities<typeof activities>({
+  startToCloseTimeout: "1 minute",
+  retry: { maximumAttempts: 6, initialInterval: "5 seconds", backoffCoefficient: 2 },
+});
+
+export async function sendEmailWorkflow(mail: { to: string; subject: string; text: string }): Promise<void> {
+  await sendEmail(mail);
+}
+
 /* ---------------- Design child workflow ---------------- */
 
 export interface DesignJob {
@@ -159,8 +170,9 @@ export async function designWorkflow(job: DesignJob): Promise<CreateDesignResult
     // Real photos for image placeholders (best effort: placeholders stay if none found).
     await fillDesignPhotos({ designId: res.designId }).catch(() => undefined);
     await screenshotDesign({ designId: res.designId });
-    // Self-review is skipped for client-driven revisions (the client's comments are the review).
-    if (job.mode !== "revise") {
+    // Self-review is skipped for client-driven revisions (the client's comments are the review)
+    // and for clones (the client's current site is the reference; the critic would redesign it).
+    if (job.mode !== "revise" && !res.clone) {
       // One self-review loop: a second rarely found anything and doubled design time.
       // wf.patched keeps runs that started on the old 2-loop code deterministic on replay.
       const maxLoops = wf.patched("single-self-review-loop") ? 1 : 2;
@@ -364,6 +376,10 @@ export async function projectWorkflow({ projectId }: { projectId: string }): Pro
           ? { to: "design_internal_review", actorType: "system", actorId: null, actorRole: null, meta: { designId: res.designId, usedAi: res.usedAi } }
           : { to: "design_failed", actorType: "system", actorId: null, actorRole: null, reason: res.error, meta: { error: res.error, designId: res.designId ?? null } },
       );
+      // "Keep my current website design": no design review — build WordPress straight away.
+      if (res.ok && res.clone && (status as ProjectStatus) === "design_internal_review" && wf.patched("clone-direct-build")) {
+        await transition({ to: "design_approved", actorType: "system", actorId: null, actorRole: null, meta: { designId: res.designId, clone: true } });
+      }
     }
   }
 

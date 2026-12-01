@@ -15,8 +15,9 @@ export { planAgentEdit, executeAgentPlan, diffSpecs, changedPages, AGENT_OPS, ty
 export { EXEMPLARS, pickExemplars, type Exemplar } from "./engine/exemplars";
 export { normalizeComposed } from "./engine/normalize";
 export { generateDesignV2, type V2Options, type V2Result } from "./engine/generate";
+export { type SiteReference } from "./engine/clone";
 export { dealDirection, describeCards, type Cards } from "./engine/direction";
-export { knowledge, knowledgeVersion } from "./engine/knowledge";
+export { blueprint, knowledge, knowledgeVersion } from "./engine/knowledge";
 export { critiqueSection, factSheet, judgePair, passes, weakest, DIMENSIONS, type Critique, type CheckResult, type SectionShots } from "./engine/critic";
 export { reviseComposed } from "./engine/revise";
 export { Session } from "./gemini";

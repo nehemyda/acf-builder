@@ -192,9 +192,46 @@ export const SPA: IndustryProfile = {
   ],
 };
 
+export const TRADES: IndustryProfile = {
+  key: "trades",
+  label: "Home Services & Trades",
+  version: 1,
+  pages: [
+    { slug: "home", label: "Home", recommended: true },
+    { slug: "services", label: "Services", recommended: true },
+    { slug: "service-areas", label: "Service Areas", recommended: true },
+    { slug: "about", label: "About", recommended: true },
+    { slug: "contact", label: "Contact & Estimates", recommended: true },
+    { slug: "projects", label: "Projects", recommended: false },
+    { slug: "reviews", label: "Reviews", recommended: false },
+    ...COMMON_EXTRA_PAGES,
+  ],
+  pageContent: [BLOCK_SERVICES("Services & starting prices"), BLOCK_TEAM("Owner & crew"), BLOCK_TESTIMONIALS, BLOCK_FAQS, BLOCK_FAQ_SUGGEST],
+  questions: [
+    {
+      id: "trades.trade",
+      label: "Main trade",
+      type: "select",
+      required: true,
+      options: opt("Plumbing", "Electrical", "Heating & cooling (HVAC)", "Roofing", "Landscaping", "Cleaning", "Painting", "General contractor", "Pest control", "Handyman"),
+    },
+    { id: "trades.serviceAreas", label: "Towns & areas you serve", type: "list", max: 30 },
+    { id: "trades.emergency", label: "24/7 emergency service?", type: "yesno" },
+    { id: "trades.emergencyPhone", label: "Emergency phone", type: "phone", showIf: { field: "trades.emergency", equals: true } },
+    { id: "trades.license", label: "Licence number(s)", type: "text" },
+    { id: "trades.insured", label: "Fully insured?", type: "yesno" },
+    { id: "trades.freeEstimates", label: "Free estimates?", type: "yesno" },
+    { id: "trades.guarantee", label: "Guarantee / warranty", type: "textarea", help: "e.g. 2-year labour warranty on every repair" },
+    { id: "trades.financing", label: "Financing options", type: "text" },
+    { id: "trades.brands", label: "Brands you install or service", type: "list", max: 15 },
+    { id: "trades.certifications", label: "Certifications & memberships", type: "list", max: 10 },
+  ],
+};
+
 export const INDUSTRIES: Record<string, IndustryProfile> = {
   dental: DENTAL,
   restaurant: RESTAURANT,
   law: LAW,
   spa: SPA,
+  trades: TRADES,
 };

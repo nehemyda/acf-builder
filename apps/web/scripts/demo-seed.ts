@@ -3,7 +3,7 @@
  * FICTIONAL restaurant — end to end through the real pipeline and stops at
  * "Ready for launch". Safe to re-run: skips if the project exists.
  *
- * Run (with pnpm infra:up, pnpm temporal and pnpm dev running): pnpm demo:seed [goldenfork|harborpine|emberoak|stillwater] [--auto-approve] [--name "<project name>"]
+ * Run (with pnpm infra:up, pnpm temporal and pnpm dev running): pnpm demo:seed [goldenfork|harborpine|emberoak|stillwater|northline] [--auto-approve] [--name "<project name>"]
  * Takes ~8–12 minutes (AI design, WordPress build, QA).
  */
 import { Client, Connection } from "@temporalio/client";
@@ -262,11 +262,80 @@ const STILLWATER: Answers = {
   "extras.social": [{ platform: "instagram", url: "https://instagram.com/" }],
 };
 
+const NORTHLINE_CLIENT = { business: "Northline Plumbing & Heating", contact: "Dev Patel (demo)", email: "northline@acfb.localhost", password: "Demo-Northline-2026", industry: "trades" };
+
+const NORTHLINE: Answers = {
+  "business.name": "Northline Plumbing & Heating",
+  "business.industry": "trades",
+  "business.tagline": { value: "On time, upfront prices, clean floors", aiWrite: false },
+  "business.about": {
+    value:
+      "A family plumbing and heating company in Columbus, Ohio, started in 2008 by master plumber Dev Patel with one van. Today eight licensed technicians handle repairs, water heaters, furnaces and remodels across central Ohio. We quote before we start, wear shoe covers in every home and answer the phone 24/7.",
+    aiWrite: false,
+  },
+  "business.founded": 2008,
+  "business.phone": "(614) 555-0190",
+  "business.email": "office@northlineplumbing.test",
+  "business.address": "2210 Cleveland Ave\nColumbus, OH 43211",
+  "business.hours": {
+    mon: { open: "07:00", close: "18:00" },
+    tue: { open: "07:00", close: "18:00" },
+    wed: { open: "07:00", close: "18:00" },
+    thu: { open: "07:00", close: "18:00" },
+    fri: { open: "07:00", close: "18:00" },
+    sat: { open: "08:00", close: "14:00" },
+    sun: { closed: true },
+  },
+  "business.serviceArea": "Columbus & central Ohio",
+  "brand.colors": ["#1f4e79", "#f2a900"],
+  "brand.style": ["bold", "modern"],
+  "goals.main": "phone_calls",
+  "goals.audience": { value: "Homeowners and small landlords in Columbus suburbs with a leak, no hot water or an old furnace — often stressed and needing someone reliable today.", aiWrite: false },
+  "goals.usps": ["Upfront flat-rate quotes before work starts", "24/7 emergency line answered by a person", "2-year labour warranty", "Shoe covers and clean-up on every job"],
+  "pages.selected": ["home", "services", "service-areas", "about", "contact", "reviews"],
+  "content.services": [
+    { name: "Emergency plumbing", description: "Burst pipes, major leaks and backed-up sewers, any hour. Average arrival under 90 minutes in Columbus.", price: "From $149 call-out" },
+    { name: "Water heater repair & replacement", description: "Tank and tankless units, same-day replacement on common sizes.", price: "Replacement from $1,450" },
+    { name: "Drain cleaning", description: "Kitchen, bath and main lines cleared with cable or hydro-jetting; camera inspection on request.", price: "From $189" },
+    { name: "Furnace repair & tune-ups", description: "All major brands repaired; 21-point tune-up before winter.", price: "Tune-up $119" },
+    { name: "Leak detection", description: "Acoustic and thermal leak detection with minimal wall opening.", price: "From $249" },
+    { name: "Bathroom & kitchen plumbing", description: "Fixture swaps, re-pipes and remodel rough-ins, coordinated with your contractor.", price: "Quoted per job" },
+  ],
+  "content.team": [
+    { name: "Dev Patel", role: "Owner & master plumber", bio: "Licensed master plumber since 2006, started Northline with one van in 2008.", credentials: "Ohio Master Plumber" },
+    { name: "Carla Nguyen", role: "Lead HVAC technician", bio: "Carla runs our heating team and trains every new technician.", credentials: "NATE certified" },
+  ],
+  "content.testimonials": [
+    { quote: "Water heater died on a Sunday night. Dev's tech was here by 9 a.m. Monday with a new one and the price matched the quote exactly.", name: "Megan R., Westerville", source: "Google", rating: 5 },
+    { quote: "They put shoe covers on without being asked and left the basement cleaner than they found it.", name: "Tom A., Clintonville", source: "Google", rating: 5 },
+    { quote: "Fixed a leak two other companies couldn't find, with one small hole in the drywall.", name: "Priya S., Dublin", source: "Yelp", rating: 5 },
+    { quote: "Honest about what didn't need replacing. That's why we call them for everything now.", name: "Gary L., Gahanna", source: "Google", rating: 5 },
+  ],
+  "content.faqs": [
+    { question: "Do you charge for estimates?", answer: "Estimates for planned work are free. Emergency call-outs have a $149 fee that is credited toward the repair." },
+    { question: "Are you licensed and insured?", answer: "Yes. Ohio master plumber licence PL.48210, and we carry $2M liability insurance." },
+    { question: "How fast can you come?", answer: "Most emergency calls in Columbus are reached within 90 minutes; planned work is usually scheduled within two days." },
+  ],
+  "trades.trade": "plumbing",
+  "trades.serviceAreas": ["Columbus", "Westerville", "Dublin", "Worthington", "Gahanna", "Hilliard", "Upper Arlington", "Clintonville", "Grandview Heights", "Reynoldsburg"],
+  "trades.emergency": true,
+  "trades.emergencyPhone": "(614) 555-0199",
+  "trades.license": "Ohio Master Plumber PL.48210",
+  "trades.insured": true,
+  "trades.freeEstimates": true,
+  "trades.guarantee": "2-year labour warranty on every repair and installation; manufacturer warranties registered for you.",
+  "trades.financing": "0% financing for 12 months on water heaters and furnaces (approved credit)",
+  "trades.brands": ["Rheem", "Bradford White", "Navien", "Carrier", "Moen", "Kohler"],
+  "trades.certifications": ["NATE certified technicians", "BBB A+ rating", "Ohio Plumbing Contractors Association member"],
+  "extras.social": [{ platform: "facebook", url: "https://facebook.com/" }, { platform: "google", url: "https://google.com/" }],
+};
+
 const CLIENTS = {
   goldenfork: { client: GOLDEN_FORK_CLIENT, answers: GOLDEN_FORK },
   harborpine: { client: HARBOR_PINE_CLIENT, answers: HARBOR_PINE },
   emberoak: { client: EMBER_OAK_CLIENT, answers: EMBER_OAK },
   stillwater: { client: STILLWATER_CLIENT, answers: STILLWATER },
+  northline: { client: NORTHLINE_CLIENT, answers: NORTHLINE },
 } as const;
 /*
  * Flags:
@@ -275,6 +344,8 @@ const CLIENTS = {
  *                    review, like a real project: review it in the admin, send it to the client or
  *                    share a review link.
  *   --name "<name>"  create a separate project under this name (e.g. a test copy).
+ *   --clone <url>    "Keep my current website design": rebuild that site's look with new content
+ *                    (no design review; WordPress is built straight after the design).
  */
 const args = process.argv.slice(2);
 const flag = (f: string) => args.includes(f);
@@ -283,11 +354,12 @@ const opt = (f: string) => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 const AUTO_APPROVE = flag("--auto-approve");
-const which = (args.find((a) => !a.startsWith("--") && args[args.indexOf(a) - 1] !== "--name") ?? "goldenfork") as keyof typeof CLIENTS;
+const which = (args.find((a) => !a.startsWith("--") && !["--name", "--clone"].includes(args[args.indexOf(a) - 1] ?? "")) ?? "goldenfork") as keyof typeof CLIENTS;
 if (!(which in CLIENTS)) throw new Error(`Unknown demo client "${which}" (${Object.keys(CLIENTS).join(", ")})`);
 const PROJECT_NAME = opt("--name") ?? CLIENTS[which].client.business;
 const CLIENT = CLIENTS[which].client;
-const ANSWERS: Answers = CLIENTS[which].answers;
+const CLONE_URL = opt("--clone");
+const ANSWERS: Answers = CLONE_URL ? { ...CLIENTS[which].answers, "site.mode": "clone", "site.cloneUrl": CLONE_URL } : CLIENTS[which].answers;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const log = (m: string) => console.log(`[${new Date().toLocaleTimeString()}] ${m}`);

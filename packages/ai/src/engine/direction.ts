@@ -55,25 +55,36 @@ function rng(seed: number) {
 
 const SERIOUS = /dental|medical|clinic|health|doctor|law|legal|attorney|account|finance|insurance|bank|therapy|pharma|vet/i;
 const TECHY = /tech|software|saas|agency|studio|bar|club|night|gym|fitness|sport|tattoo|gaming/i;
+/** Calm, sensory businesses: elegance and rest (knowledge/07: light or italic serif display, calm motion). */
+const CALM = /spa|wellness|salon|beauty|massage|yoga|pilates|retreat|esthetic|skin|nail|florist|bridal|boutique hotel/i;
+const CALM_TYPES = ["modern-serif", "high-contrast-serif", "classic-serif", "humanist"];
+/** Trades and home services: sturdy, direct (knowledge/13 trades: sharp or slightly rounded, sturdy sans). */
+const STURDY = /trades|plumb|electric|hvac|heating|roof|contractor|landscap|cleaning|pest|painting|handyman|construction|auto repair|mechanic/i;
 
 /** Industry/brand fit: allowed cards per axis (knowledge/09 "Fit rules"). */
 function allowed(input: DealInput) {
   const serious = SERIOUS.test(input.industry);
   const techy = TECHY.test(input.industry);
   const bold = input.style.some((s) => /bold|modern|edgy|energetic|playful/i.test(s));
+  // Calm industries keep calm cards unless the client explicitly asked for a bold brand.
+  const calm = CALM.test(input.industry) && !input.style.some((s) => /bold|edgy|energetic|playful/i.test(s));
+  const sturdy = STURDY.test(input.industry);
   const photos = input.clientPhotos + (input.stock ? 3 : 0);
   return {
     hero: HERO_CARDS.filter((c) => {
       if (photos < 3 && (c === "full-bleed" || c === "collage")) return false;
       if (serious && !bold && c === "poster") return false;
+      if (calm && c === "poster") return false;
       return true;
     }),
-    palette: PALETTE_CARDS.filter((c) => !(c === "dark-first" && !techy && !bold) && !(serious && c === "color-block" && !bold)),
-    type: TYPE_KEYS.filter((c) => !(serious && !bold && (c === "condensed" || c === "mono-accent")) && !(c === "mono-accent" && !techy)),
-    mask: MASK_CARDS.filter((c) => !(serious && !bold && c === "cut")),
-    motif: MOTIF_CARDS,
-    density: DENSITY_CARDS,
-    motion: MOTION_CARDS.filter((c) => !(serious && c === "energetic")),
+    palette: PALETTE_CARDS.filter((c) => !(c === "dark-first" && !techy && !bold) && !(serious && c === "color-block" && !bold) && !(calm && c === "color-block")),
+    type: TYPE_KEYS.filter(
+      (c) => !(serious && !bold && (c === "condensed" || c === "mono-accent")) && !(c === "mono-accent" && !techy) && !(calm && !CALM_TYPES.includes(c)) && !(sturdy && (c === "classic-serif" || c === "high-contrast-serif")),
+    ),
+    mask: MASK_CARDS.filter((c) => !(serious && !bold && c === "cut") && !(sturdy && (c === "arch" || c === "pill" || c === "circle"))),
+    motif: MOTIF_CARDS.filter((c) => !(calm && (c === "oversized-numerals" || c === "color-blocks"))),
+    density: DENSITY_CARDS.filter((c) => !(calm && c === "compact")),
+    motion: MOTION_CARDS.filter((c) => !(serious && c === "energetic") && !(calm && (c === "energetic" || c === "crisp"))),
     layout: LAYOUT_CARDS,
   };
 }

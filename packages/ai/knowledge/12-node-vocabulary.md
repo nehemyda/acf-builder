@@ -8,7 +8,7 @@ Every value is a design token. You never write CSS, hex colours or pixel sizes; 
 | Field | Values | Meaning |
 |---|---|---|
 | `container` | `contained` (max ~1280px), `wide` (~1440px), `full` (edge to edge, no side padding) | Use `full` only when an image or colour block must touch the page edges |
-| `pad` | `none` `xs` `sm` `md` `lg` `xl` | Vertical section padding, scaled by the site's density. Use `lg` normally, `xl` for breathing moments, `none`/`xs` for strips |
+| `pad` | `none` `xs` `sm` `md` `lg` `xl` | Vertical section padding, scaled by the site's density. Use `lg` normally, `md`/`sm` for strips and lists, `xl` at most once per page (14-craft), `none`/`xs` for strips |
 | `background` | `background` `surface` `primary` `dark` | Chosen in the page plan for rhythm; set per section |
 
 Root nodes stack vertically with a large gap between them. Most sections have **one root container**, usually a `grid` or a `stack`.

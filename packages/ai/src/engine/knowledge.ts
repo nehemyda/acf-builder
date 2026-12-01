@@ -22,6 +22,24 @@ function load(): Manifest {
   return manifest;
 }
 
+/**
+ * The industry blueprint (knowledge/13-industry-blueprints.md, "## <key>" blocks) for one industry,
+ * or the default block. Injected into prompts for that industry only, so the cached prefixes stay identical.
+ */
+export function blueprint(industryKey: string): string {
+  const hit = cache.get(`bp:${industryKey}`);
+  if (hit) return hit;
+  const md = readFileSync(path.join(DIR, "13-industry-blueprints.md"), "utf8");
+  const blocks = new Map<string, string>();
+  for (const part of md.split(/^## /m).slice(1)) {
+    const nl = part.indexOf("\n");
+    blocks.set(part.slice(0, nl).trim().toLowerCase(), part.slice(nl + 1).trim());
+  }
+  const out = blocks.get(industryKey.toLowerCase()) ?? blocks.get("default") ?? "";
+  cache.set(`bp:${industryKey}`, out);
+  return out;
+}
+
 export function knowledgeVersion(): string {
   return load().version;
 }

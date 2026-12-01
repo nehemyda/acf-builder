@@ -1,6 +1,6 @@
 {
-  "version": "1.0.0",
-  "updated": "2026-11-25",
+  "version": "1.2.0",
+  "updated": "2026-12-01",
   "prefixes": {
     "direction": [
       "00-role.md",
@@ -16,7 +16,9 @@
       "00-role.md",
       "01-principles.md",
       "06-conversion.md",
-      "08-ban-list.md"
+      "07-industries.md",
+      "08-ban-list.md",
+      "14-craft.md"
     ],
     "section": [
       "00-role.md",
@@ -28,7 +30,8 @@
       "06-conversion.md",
       "08-ban-list.md",
       "10-layer-recipes.md",
-      "12-node-vocabulary.md"
+      "12-node-vocabulary.md",
+      "14-craft.md"
     ],
     "critic": [
       "01-principles.md",
@@ -39,7 +42,11 @@
       "08-ban-list.md",
       "10-layer-recipes.md",
       "11-critique-rubric.md",
-      "12-node-vocabulary.md"
+      "12-node-vocabulary.md",
+      "14-craft.md"
     ]
+  },
+  "dynamic": {
+    "blueprint": "13-industry-blueprints.md"
   }
 }
