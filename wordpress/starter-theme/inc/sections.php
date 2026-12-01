@@ -39,24 +39,24 @@ function acfb_section_header(array $s, string $current_url = ''): void {
     $nav = '';
     foreach ($items as $it) {
         $active = (int) $it->object_id === (int) get_queried_object_id() || (is_front_page() && (int) $it->object_id === (int) get_option('page_on_front'));
-        $nav .= sprintf('<a href="%s" class="%s">%s</a>', esc_url($it->url), esc_attr(acfb_cx('text-sm font-medium hover:opacity-100', $active ? 'opacity-100' : 'opacity-75')), esc_html($it->title));
+        $nav .= sprintf('<a href="%s" class="%s">%s</a>', esc_url($it->url), esc_attr(acfb_cx('whitespace-nowrap text-sm font-medium hover:opacity-100', $active ? 'opacity-100' : 'opacity-75')), esc_html($it->title));
     }
     $cta = $s['cta'] ?? null;
     ?>
     <header data-section-id="<?= esc_attr($s['section_id'] ?? 'sec_header') ?>" data-section-type="header" class="<?= esc_attr(acfb_cx('z-40 w-full', $overlay ? 'absolute inset-x-0 top-0 text-white' : acfb_cx('sticky top-0 border-b border-(--c-border)', $bg === 'primary' ? 'bg-(--c-primary) text-(--c-on-primary)' : 'bg-(--c-bg)/95 text-(--c-text) backdrop-blur'))) ?>">
-      <div class="<?= esc_attr(acfb_container_class(acfb_cx('flex h-18 items-center gap-6', $centered ? 'md:flex-col md:h-auto md:py-4 md:gap-3' : ''))) ?>">
+      <div class="<?= esc_attr(acfb_container_class(acfb_cx('flex h-18 items-center gap-6', $centered ? 'lg:flex-col lg:h-auto lg:py-4 lg:gap-3' : ''))) ?>">
         <a href="<?= esc_url(home_url('/')) ?>" class="shrink-0"><?= $logo ?></a>
-        <nav class="<?= esc_attr(acfb_cx('hidden flex-1 items-center gap-6 md:flex', $centered ? 'justify-center' : 'justify-end')) ?>"><?= $nav ?></nav>
-        <div class="ml-auto md:ml-0">
-          <div class="hidden items-center gap-4 md:flex">
+        <nav class="<?= esc_attr(acfb_cx('hidden flex-1 items-center gap-5 lg:flex xl:gap-6', $centered ? 'justify-center' : 'justify-end')) ?>"><?= $nav ?></nav>
+        <div class="ml-auto lg:ml-0">
+          <div class="hidden items-center gap-4 lg:flex">
             <?php if (!empty($s['show_phone']) && !empty($s['phone'])) : ?>
               <a href="<?= esc_attr(acfb_tel($s['phone'])) ?>" class="flex items-center gap-1.5 text-sm font-semibold"><?= acfb_icon('phone', 16) ?> <?= acfb_e($s['phone']) ?></a>
             <?php endif; ?>
             <?php acfb_button($cta, $overlay ? 'dark' : $bg); ?>
           </div>
         </div>
-        <div class="ml-auto md:hidden">
-          <details class="relative md:hidden">
+        <div class="ml-auto lg:hidden">
+          <details class="relative lg:hidden">
             <summary class="list-none cursor-pointer p-2" aria-label="Menu"><?= acfb_icon('menu', 24) ?></summary>
             <div class="absolute right-0 z-50 mt-2 flex w-56 flex-col gap-3 rounded-(--radius) bg-(--c-bg) p-4 text-(--c-text) shadow-xl">
               <?= $nav ?>
