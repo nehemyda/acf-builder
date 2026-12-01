@@ -4,11 +4,19 @@
  *   → revise failing sections (weakest dimensions, append-only "fixed" list)
  *   → re-render → pairwise judge in BOTH orders → keep the revision only on a double win.
  * At most 2 rounds; the best version so far is always what remains.
+ *
+ * Cost controls (a full 6-page review once cost ~$6.50):
+ *  - critic + judge think "low" (thinking is billed as output); the reviser keeps full thinking;
+ *  - screenshots: desktop at 0.75x (1080px wide), mobile at 1x;
+ *  - every Home section is reviewed; on other pages only sections failing an automatic check;
+ *  - judge once (old vs new); the reverse order runs only to confirm a win;
+ *  - a spending cap per run (REVIEW_BUDGET_USD, default $1.50): no new AI work once reached.
  */
 import { chromium, type Browser, type Page } from "playwright";
 import {
   buildDesignInput,
   critiqueSection,
+  factSheet,
   judgePair,
   passes,
   reviseComposed,
@@ -22,10 +30,12 @@ import { validateSpec, type DesignSpec, type Section } from "@acfb/design-spec";
 import type { Answers } from "@acfb/industries";
 import { signPreviewToken } from "@acfb/shared/sign";
 import { and, db, designs, desc, eq, formSubmissions } from "@acfb/db";
+import { estimateCost } from "@acfb/db/usage";
 import { addUsage } from "./design-activities";
 
 const APP_URL = process.env.APP_URL ?? "http://localhost:3000";
 const MAX_ROUNDS = 2;
+const REVIEW_BUDGET_USD = Number(process.env.REVIEW_BUDGET_USD ?? 1.5);
 
 type Composed = Section<"composed">;
 interface Target {
@@ -85,7 +95,8 @@ async function shoot(browser: Browser, url: (slug: string) => string, targets: T
   const shots = new Map<string, SectionShots>();
   const checks = new Map<string, CheckResult[]>();
   const pages = [...new Set(targets.map((t) => t.page))];
-  for (const [width, dsf, key] of [[1440, 1, "desktop"], [390, 2, "mobile"]] as const) {
+  // Image tokens grow with pixels: 1440 layout shot at 0.75x (1080px), phone at 1x (390px).
+  for (const [width, dsf, key] of [[1440, 0.75, "desktop"], [390, 1, "mobile"]] as const) {
     const ctx = await browser.newContext({ viewport: { width, height: 900 }, deviceScaleFactor: dsf });
     const page = await ctx.newPage();
     for (const slug of pages) {
@@ -166,9 +177,18 @@ export async function critiqueSpec(
 ): Promise<{ changed: boolean; spec: DesignSpec; fixed: string[]; remaining: string[]; scores: Record<string, unknown>; usage: AiUsageTotals[] }> {
   const { input, save } = run;
   const log = run.log ?? (() => {});
-  const ai = new Session();
-  // Pro judges too: Flash's pairwise picks disagreed with the rubric critic in testing.
-  const judge = new Session();
+  // Critic and judge only score and compare: low thinking. Pro judges too: Flash's pairwise picks
+  // disagreed with the rubric critic in testing. The reviser redesigns, so it keeps full thinking.
+  const ai = new Session({ thinking: "low" });
+  const judge = new Session({ thinking: "low" });
+  const reviser = new Session();
+  const spent = () => [ai.usage, judge.usage, reviser.usage].reduce((n, u) => n + estimateCost(u.model, u.inputTokens, u.outputTokens), 0);
+  const overBudget = () => {
+    const over = spent() >= REVIEW_BUDGET_USD;
+    if (over) log(`review budget reached ($${spent().toFixed(2)} of $${REVIEW_BUDGET_USD}): keeping the best version so far`);
+    return over;
+  };
+  const facts = factSheet(input);
   let spec: DesignSpec = run.spec;
   const fixed: string[] = [...(run.fixedBefore ?? [])];
   const remaining: string[] = [];
@@ -179,17 +199,21 @@ export async function critiqueSpec(
   try {
     let open = composedTargets(spec);
     let { shots, checks } = await shoot(browser, run.url, open);
+    // Home sets the style for the whole site: review all of it. Elsewhere only what fails a check.
+    open = open.filter((t) => t.page === "home" || (checks.get(t.s.id) ?? []).some((c) => !c.ok));
+    log(`reviewing ${open.length} section(s)`);
 
     for (let round = 0; round < MAX_ROUNDS && open.length; round++) {
+      if (overBudget()) break;
       // 1. Critique every open section (4 at a time).
       const crit = new Map<string, Awaited<ReturnType<typeof critiqueSection>>>();
-      for (let i = 0; i < open.length; i += 4) {
+      for (let i = 0; i < open.length && !overBudget(); i += 4) {
         await Promise.all(
           open.slice(i, i + 4).map(async (t) => {
             const sh = shots.get(t.s.id);
             if (!sh?.desktop || !sh.mobile) return;
             try {
-              const c = await critiqueSection(ai, spec, t.s, sh, checks.get(t.s.id) ?? [], fixed.filter((f) => f.startsWith(t.s.id)));
+              const c = await critiqueSection(ai, spec, t.s, sh, checks.get(t.s.id) ?? [], fixed.filter((f) => f.startsWith(t.s.id)), facts);
               crit.set(t.s.id, c);
               const failedChecks = (checks.get(t.s.id) ?? []).filter((x) => !x.ok).map((x) => x.name);
               scores[`${t.s.id}#${round}`] = { ...c.scores, failedChecks };
@@ -208,7 +232,7 @@ export async function critiqueSpec(
 
       // 2. Revise failing sections toward their weakest dimensions + failed checks.
       const candidates = new Map<string, Composed["fields"]>();
-      for (let i = 0; i < failing.length; i += 4) {
+      for (let i = 0; i < failing.length && !overBudget(); i += 4) {
         await Promise.all(
           failing.slice(i, i + 4).map(async (t) => {
             const c = crit.get(t.s.id)!;
@@ -218,7 +242,7 @@ export async function critiqueSpec(
               ...c.issues.map((x) => `[${x.severity}] ${x.node}: ${x.problem} → ${x.fix}`),
               `Weakest dimensions to improve: ${weakest(c).join(", ")} (scores ${JSON.stringify(c.scores)})`,
             ];
-            const r = await reviseComposed(ai, spec, t.s.fields, t.s.background, notes, {
+            const r = await reviseComposed(reviser, spec, t.s.fields, t.s.background, notes, {
               pageTitle: t.pageTitle,
               photos: input.photos.map((p) => `${p.assetId} (${p.tag ?? "other"}: ${p.name})`),
               photoIds: new Set(input.photos.map((p) => p.assetId)),
@@ -253,8 +277,10 @@ export async function critiqueSpec(
           if (newFailedChecks < oldFailedChecks) win = true; // fixing a measured defect always counts
           else if (newFailedChecks === oldFailedChecks) {
             try {
-              const [r1, r2] = await Promise.all([judgePair(judge, a, b, t.s.fields.name), judgePair(judge, b, a, t.s.fields.name)]);
-              win = r1 === "B" && r2 === "A";
+              // Old = A, new = B. Only a win is confirmed in the swapped order (position bias);
+              // a loss or tie needs no second opinion.
+              const r1 = await judgePair(judge, a, b, t.s.fields.name);
+              win = r1 === "B" && (await judgePair(judge, b, a, t.s.fields.name)) === "A";
             } catch {
               win = false;
             }
@@ -282,5 +308,6 @@ export async function critiqueSpec(
     await browser.close();
   }
 
-  return { changed, spec, fixed, remaining, scores, usage: [ai.usage, judge.usage] };
+  log(`review spent ~$${spent().toFixed(2)}`);
+  return { changed, spec, fixed, remaining, scores, usage: [ai.usage, judge.usage, reviser.usage] };
 }

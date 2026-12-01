@@ -7,6 +7,7 @@
 import { z } from "zod";
 import type { ComposedFields, DesignSpec } from "@acfb/design-spec";
 import type { Session } from "../gemini";
+import type { DesignInput } from "../input";
 import { describeCards } from "./direction";
 import { knowledge } from "./knowledge";
 import { toWire } from "./normalize";
@@ -52,6 +53,30 @@ function directionLine(spec: DesignSpec) {
     : "(no recorded direction)";
 }
 
+/**
+ * The client's facts from the CC form, for the critic: everything here is TRUE and must not be
+ * flagged as "invented" (the ban list is about facts the AI made up, not the client's own).
+ */
+export function factSheet(input: DesignInput): string {
+  const b = input.business;
+  const lines = [
+    `Business: ${b.name} (${b.industryLabel})`,
+    b.founded ? `Founded: ${b.founded}` : "",
+    b.address ? `Address: ${b.address.replace(/\n+/g, ", ")}` : "",
+    b.phone ? `Phone: ${b.phone}` : "",
+    b.hours ? `Hours: ${b.hours}` : "",
+    b.tagline ? `Tagline: ${b.tagline}` : "",
+    input.goals.usps.length ? `Selling points: ${input.goals.usps.join("; ")}` : "",
+    input.services.length ? `Services: ${input.services.map((x) => `${x.name}${x.price ? ` (${x.price})` : ""}`).join("; ")}` : "",
+    input.team.length ? `Team: ${input.team.map((t) => `${t.name}${t.role ? `, ${t.role}` : ""}${t.credentials ? ` (${t.credentials})` : ""}`).join("; ")}` : "",
+    input.testimonials.length ? `Reviews: ${input.testimonials.map((t) => `${t.name ?? "?"} on ${t.source ?? "?"}${t.rating ? ` ${t.rating}★` : ""}`).join("; ")}` : "",
+    ...Object.entries(input.industry)
+      .filter(([, v]) => typeof v === "string" || typeof v === "number" || (Array.isArray(v) && v.every((x) => typeof x === "string")))
+      .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : String(v)}`),
+  ];
+  return lines.filter(Boolean).join("\n").slice(0, 2500);
+}
+
 export async function critiqueSection(
   ai: Session,
   spec: DesignSpec,
@@ -59,6 +84,7 @@ export async function critiqueSection(
   shots: SectionShots,
   checks: CheckResult[],
   fixed: string[],
+  facts?: string,
 ): Promise<Critique> {
   const failed = checks.filter((c) => !c.ok);
   const out = await ai.object(CritiqueWire, knowledge("critic"), {
@@ -73,10 +99,10 @@ Nodes: ${JSON.stringify(toWire(s.fields))}
 ${checks.length ? checks.map((c) => `- ${c.ok ? "PASS" : "FAIL"} ${c.name}${c.detail ? `: ${c.detail}` : ""}`).join("\n") : "- none"}
 ${failed.length ? "Failed checks MUST be the first issues." : ""}
 
-## Already fixed (don't repeat these)
+${facts ? `## Client facts (from the client's form — all TRUE; never flag these as invented)\n${facts}\n\n` : ""}## Already fixed (don't repeat these)
 ${fixed.length ? fixed.map((f) => `- ${f}`).join("\n") : "- nothing yet"}
 
-Two images follow: DESKTOP (1440px wide), then MOBILE (390px wide). "Photo: …" boxes are placeholders and "[[NEEDS CONTENT …]]" marks missing facts — ignore both.
+Two images follow: DESKTOP (1440px layout, scaled down), then MOBILE (390px wide). "Photo: …" boxes are placeholders and "[[NEEDS CONTENT …]]" marks missing facts — ignore both.
 Based on the above, score the six dimensions (1–10) and list at most 3 issues, each with the node id and one concrete fix expressed as node/field changes.`,
     images: [shots.desktop, shots.mobile],
   });

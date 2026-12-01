@@ -45,8 +45,14 @@ export class Session {
   readonly usage: AiUsageTotals;
   private model: LanguageModel;
   private started = Date.now();
-  /** fast = AI_MODEL_FAST (Flash) for quick checks and small fixes; default = AI_MODEL_DESIGN (Pro). */
-  constructor(opts: { fast?: boolean } = {}) {
+  private thinking: "low" | "medium" | "high" | undefined;
+  /**
+   * fast = AI_MODEL_FAST (Flash) for quick checks and small fixes; default = AI_MODEL_DESIGN (Pro).
+   * thinking = how much the model reasons before answering (billed as output tokens). "low" for
+   * scoring and judging; unset = the model's default (designing).
+   */
+  constructor(opts: { fast?: boolean; thinking?: "low" | "medium" | "high" } = {}) {
+    this.thinking = opts.thinking;
     const apiKey = process.env.GEMINI_API_KEY;
     const modelId = (opts.fast && process.env.AI_MODEL_FAST) || process.env.AI_MODEL_DESIGN;
     if (!apiKey || !modelId) throw new Error("Gemini is not configured (GEMINI_API_KEY / AI_MODEL_DESIGN in .env)");
@@ -66,6 +72,7 @@ export class Session {
         messages: [{ role: "user", content }],
         output: Output.object({ schema }),
         maxRetries: 2,
+        ...(this.thinking ? { providerOptions: { google: { thinkingConfig: { thinkingLevel: this.thinking } } } } : {}),
       });
       this.track(res.usage);
       return res.output as T;
@@ -100,7 +107,7 @@ export class Session {
       system,
       messages: [{ role: "user", content }],
       maxRetries: 2,
-      providerOptions: { google: { responseMimeType: "application/json" } },
+      providerOptions: { google: { responseMimeType: "application/json", ...(this.thinking ? { thinkingConfig: { thinkingLevel: this.thinking } } : {}) } },
     });
     this.track(res.usage);
     const text = res.text.trim().replace(/^```(?:json)?\s*|\s*```$/g, "");
