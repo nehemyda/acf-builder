@@ -54,7 +54,7 @@ add_action('admin_notices', function () {
 
 add_action('wp_enqueue_scripts', function () {
     $t = acfb_tokens();
-    wp_enqueue_style('acfb-fonts', acfb_google_fonts_url([$t['fonts']['heading'], $t['fonts']['body']]), [], null);
+    wp_enqueue_style('acfb-fonts', acfb_google_fonts_url(array_filter([$t['fonts']['heading'], $t['fonts']['body'], $t['fonts']['accent'] ?? ''])), [], null);
     $css = get_template_directory() . '/assets/theme.css';
     wp_enqueue_style('acfb-theme', get_template_directory_uri() . '/assets/theme.css', [], file_exists($css) ? filemtime($css) : ACFB_THEME_VERSION);
     $motion = get_template_directory() . '/assets/motion.js';

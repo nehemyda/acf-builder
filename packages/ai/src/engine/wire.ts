@@ -29,6 +29,7 @@ export const WireNode = z.object({
   gap: z.enum(SPACE).optional(),
   radius: z.enum(RADII).optional(),
   shadow: z.enum(["none", "soft", "lift"]).optional(),
+  outline: z.boolean().optional(),
   width: z.enum(WIDTHS).optional(),
   aspect: z.enum(ASPECTS).optional(),
   justify: z.enum(["start", "center", "end", "between"]).optional(),

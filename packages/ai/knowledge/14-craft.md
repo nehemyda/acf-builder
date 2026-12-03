@@ -3,7 +3,7 @@
 These rules fix the most common ways generated sites look empty, repetitive and simple. They apply to every industry and every direction.
 
 ## Spacing: rhythm, not emptiness
-- Section `pad` is `lg` by default. Use `xl` for **at most one** section per page (a statement or the closing band). Use `md` for strips, proof bands, logos and lists that follow a heading section. Use `none`/`xs` for marquees and edge-straddling strips.
+- Section `pad` is `lg` by default (about 96px on desktop; see 15-house-style). Use `xl` for **at most one** section per page (a statement or the closing band). Use `md` for strips, proof bands, logos and lists that follow a heading section. Use `none`/`xs` for marquees and edge-straddling strips.
 - Vary the rhythm: a tight proof strip (`sm`) between two `lg` sections reads as designed; six `xl` sections in a row read as empty.
 - Whitespace belongs **inside** compositions (around a headline, beside an image), not as dead bands between sections.
 - A section with little content gets less padding, not more.

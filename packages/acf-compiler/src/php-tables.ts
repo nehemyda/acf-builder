@@ -4,7 +4,7 @@
  *   inc/design-tables.php    — MASKS, MOTION, SECTION_SPACE, RADIUS (token → CSS variable values)
  */
 import { FONT_META } from "@acfb/design-spec";
-import { CC, MASKS, MOTION, RADIUS, SECTION_SPACE } from "@acfb/sections";
+import { BTN_RADIUS, CC, MASKS, MOTION, RADIUS, SECTION_SPACE } from "@acfb/sections";
 
 function php(v: unknown, indent = ""): string {
   if (v === null || v === undefined) return "null";
@@ -23,7 +23,7 @@ export function composedClassesPhp(): string {
 }
 
 export function designTablesPhp(): string {
-  return `${HEAD}return ${php({ masks: MASKS, motion: MOTION, sectionSpace: SECTION_SPACE, radius: RADIUS, fonts: FONT_META })};\n`;
+  return `${HEAD}return ${php({ masks: MASKS, motion: MOTION, sectionSpace: SECTION_SPACE, radius: RADIUS, btnRadius: BTN_RADIUS, fonts: FONT_META })};\n`;
 }
 
 export function motionHeadPhp(snippet: string): string {

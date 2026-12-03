@@ -14,15 +14,19 @@ export const DENSITY_CARDS = ["airy", "balanced", "compact"] as const;
 export const MOTION_CARDS = ["calm", "crisp", "editorial", "energetic"] as const;
 
 /** Type pairing families → display and body pools (all in FONT_META). */
-export const TYPE_CARDS: Record<string, { display: FontName[]; body: FontName[]; weights: ("300" | "400" | "500" | "600" | "700" | "800")[]; upper?: boolean }> = {
+/**
+ * `accent` = the italic second voice of two-tone headings (`*phrase*`, knowledge/15). Serif families
+ * use their own italic (no accent); sans families borrow a serif italic, like "Your outdoors. *Our expertise.*"
+ */
+export const TYPE_CARDS: Record<string, { display: FontName[]; body: FontName[]; weights: ("300" | "400" | "500" | "600" | "700" | "800")[]; upper?: boolean; accent?: FontName[] }> = {
   "modern-serif": { display: ["Fraunces", "Newsreader", "Instrument Serif", "Literata"], body: ["Manrope", "Figtree", "DM Sans", "Albert Sans"], weights: ["400", "500"] },
   "high-contrast-serif": { display: ["Playfair Display", "DM Serif Display", "Bodoni Moda"], body: ["Karla", "Work Sans", "Albert Sans", "Hanken Grotesk"], weights: ["400", "500"] },
   "classic-serif": { display: ["Cormorant Garamond", "EB Garamond", "Libre Caslon Display"], body: ["Jost", "Hanken Grotesk", "Public Sans"], weights: ["400", "500"] },
-  grotesk: { display: ["Bricolage Grotesque", "Familjen Grotesk", "Schibsted Grotesk"], body: ["Inter Tight", "Public Sans", "Figtree"], weights: ["600", "700", "800"] },
-  geometric: { display: ["Syne", "Unbounded", "Sora", "Lexend"], body: ["Outfit", "Plus Jakarta Sans", "DM Sans"], weights: ["500", "600", "700"] },
+  grotesk: { display: ["Bricolage Grotesque", "Familjen Grotesk", "Schibsted Grotesk"], body: ["Inter Tight", "Public Sans", "Figtree"], weights: ["600", "700", "800"], accent: ["Instrument Serif", "Lora", "Newsreader"] },
+  geometric: { display: ["Sora", "Lexend", "Syne", "Unbounded"], body: ["Outfit", "Plus Jakarta Sans", "DM Sans"], weights: ["500", "600", "700"], accent: ["Lora", "Instrument Serif", "Fraunces"] },
   condensed: { display: ["Big Shoulders Display", "Oswald", "Anton"], body: ["Archivo", "Barlow", "Public Sans"], weights: ["600", "700", "800"], upper: true },
-  humanist: { display: ["Epilogue", "Gelasio", "Literata"], body: ["Source Sans 3", "Nunito Sans", "Figtree"], weights: ["500", "600"] },
-  "mono-accent": { display: ["Schibsted Grotesk", "Familjen Grotesk", "Space Grotesk"], body: ["Inter Tight", "Public Sans"], weights: ["600", "700"] },
+  humanist: { display: ["Epilogue", "Gelasio", "Literata"], body: ["Source Sans 3", "Nunito Sans", "Figtree"], weights: ["500", "600"], accent: ["Lora", "Newsreader"] },
+  "mono-accent": { display: ["Schibsted Grotesk", "Familjen Grotesk", "Space Grotesk"], body: ["Inter Tight", "Public Sans"], weights: ["600", "700"], accent: ["Instrument Serif", "Newsreader"] },
 };
 export const TYPE_KEYS = Object.keys(TYPE_CARDS);
 
@@ -73,6 +77,8 @@ function allowed(input: DealInput) {
   return {
     hero: HERO_CARDS.filter((c) => {
       if (photos < 3 && (c === "full-bleed" || c === "collage")) return false;
+      // House style (knowledge/15): with real photos the hero shows them; type-only heroes need an edgy/playful brief.
+      if (photos >= 3 && (c === "poster" || c === "typographic") && !input.style.some((s) => /edgy|playful|experimental/i.test(s))) return false;
       if (serious && !bold && c === "poster") return false;
       if (calm && c === "poster") return false;
       return true;
@@ -132,6 +138,12 @@ export function dealDirection(input: DealInput): Cards {
     hero: a.hero[0]!, palette: a.palette[0]!, type: a.type[0]!, mask: a.mask[0]!, motif: a.motif[0]!,
     density: "balanced", motion: a.motion[0]!, layout: a.layout[0]!,
   };
+}
+
+/** The accent italic for a type card: none for serif display faces (they use their own italic). Seeded. */
+export function accentFont(type: string, display: string, seed: number): FontName | undefined {
+  const pool = (TYPE_CARDS[type]?.accent ?? []).filter((f) => f !== display);
+  return pool.length ? pool[seed % pool.length] : undefined;
 }
 
 /** Plain-language description of each dealt card, inserted into prompts. */

@@ -50,7 +50,7 @@ function acfb_section_header(array $s, string $current_url = ''): void {
         <div class="ml-auto lg:ml-0">
           <div class="hidden items-center gap-4 lg:flex">
             <?php if (!empty($s['show_phone']) && !empty($s['phone'])) : ?>
-              <a href="<?= esc_attr(acfb_tel($s['phone'])) ?>" class="flex items-center gap-1.5 text-sm font-semibold"><?= acfb_icon('phone', 16) ?> <?= acfb_e($s['phone']) ?></a>
+              <a href="<?= esc_attr(acfb_tel($s['phone'])) ?>" class="flex items-center gap-1.5 whitespace-nowrap text-sm font-semibold"><?= acfb_icon('phone', 16) ?> <?= acfb_e($s['phone']) ?></a>
             <?php endif; ?>
             <?php acfb_button($cta, $overlay ? 'dark' : $bg); ?>
           </div>

@@ -1,6 +1,6 @@
 {
-  "version": "1.2.0",
-  "updated": "2026-12-01",
+  "version": "1.4.0",
+  "updated": "2026-12-04",
   "prefixes": {
     "direction": [
       "00-role.md",
@@ -10,7 +10,8 @@
       "04-imagery.md",
       "07-industries.md",
       "08-ban-list.md",
-      "09-direction-deck.md"
+      "09-direction-deck.md",
+      "15-house-style.md"
     ],
     "page": [
       "00-role.md",
@@ -18,7 +19,8 @@
       "06-conversion.md",
       "07-industries.md",
       "08-ban-list.md",
-      "14-craft.md"
+      "14-craft.md",
+      "15-house-style.md"
     ],
     "section": [
       "00-role.md",
@@ -31,7 +33,8 @@
       "08-ban-list.md",
       "10-layer-recipes.md",
       "12-node-vocabulary.md",
-      "14-craft.md"
+      "14-craft.md",
+      "15-house-style.md"
     ],
     "critic": [
       "01-principles.md",
@@ -43,7 +46,8 @@
       "10-layer-recipes.md",
       "11-critique-rubric.md",
       "12-node-vocabulary.md",
-      "14-craft.md"
+      "14-craft.md",
+      "15-house-style.md"
     ]
   },
   "dynamic": {

@@ -25,7 +25,7 @@ import {
 import type { DesignInput } from "../input";
 import { starterDesign } from "../starter";
 import { briefJson, Session, type GenerateResult } from "../gemini";
-import { describeCards, dealDirection, TYPE_CARDS, type Cards } from "./direction";
+import { accentFont, describeCards, dealDirection, TYPE_CARDS, type Cards } from "./direction";
 import { pickExemplars } from "./exemplars";
 import { blueprint, knowledge, knowledgeVersion } from "./knowledge";
 import { applyRhythm } from "./rhythm";
@@ -109,12 +109,14 @@ function artDirectionWire(cards: Cards) {
   });
 }
 
-function tokensFrom(cards: Cards, ad: z.infer<ReturnType<typeof artDirectionWire>>, fallback: Tokens): Tokens {
+function tokensFrom(cards: Cards, ad: z.infer<ReturnType<typeof artDirectionWire>>, fallback: Tokens, seed: number): Tokens {
   const c = ad.colors as Record<string, string>;
   const f = fallback.colors as Record<string, string>;
   const pick = (k: string) => (isHex(c[k]) ? c[k]!.trim().toLowerCase() : f[k] ?? "#888888");
   const radius: Tokens["radius"] = cards.mask === "sharp" || cards.mask === "cut" ? "none" : cards.mask === "soft" || cards.mask === "pill" ? "lg" : "md";
-  const fonts = ad.displayFont in FONT_META && ad.bodyFont in FONT_META ? { heading: ad.displayFont, body: ad.bodyFont } : fallback.fonts;
+  const base = ad.displayFont in FONT_META && ad.bodyFont in FONT_META ? { heading: ad.displayFont, body: ad.bodyFont } : fallback.fonts;
+  const accent = accentFont(cards.type, base.heading, seed);
+  const fonts = accent ? { ...base, accent } : base;
   return {
     colors: {
       primary: pick("primary"),
@@ -132,7 +134,8 @@ function tokensFrom(cards: Cards, ad: z.infer<ReturnType<typeof artDirectionWire
     fonts: fonts as Tokens["fonts"],
     radius,
     spacing: cards.density === "airy" ? "spacious" : cards.density === "compact" ? "compact" : "comfortable",
-    buttonStyle: cards.mask === "sharp" || cards.mask === "cut" ? "solid" : "pill",
+    // Crisp 4–6px buttons by default (knowledge/15); pill-shaped sites (pill/arch/circle masks) get pill buttons via --btn-radius.
+    buttonStyle: "solid",
     imageStyle: "rounded",
     mood: [],
     displayWeight: ad.displayWeight as Tokens["displayWeight"],
@@ -360,8 +363,8 @@ Follow 03-color.md and the palette card. Avoid every colour cliché in the ban l
     }
     const t = TYPE_CARDS[cards.type]!;
     tokens = ad
-      ? tokensFrom(cards, ad, starter.tokens)
-      : { ...starter.tokens, fonts: { heading: t.display[0]!, body: t.body[0]! } as Tokens["fonts"], mask: cards.mask, motion: cards.motion, displayWeight: t.weights[0] };
+      ? tokensFrom(cards, ad, starter.tokens, seed)
+      : { ...starter.tokens, fonts: { heading: t.display[0]!, body: t.body[0]!, accent: accentFont(cards.type, t.display[0]!, seed) } as Tokens["fonts"], mask: cards.mask, motion: cards.motion, displayWeight: t.weights[0] };
     direction = {
       cards,
       concept: concept.name.slice(0, 80),
@@ -429,6 +432,7 @@ Rules: home 7–10 sections, other pages 4–7. The first section of every page 
 Depth (14-craft): every fact in the brief is used on some page; list pages show every item with its details; no page is a teaser. Use at least three different constructions per page.
 Follow the rhythm rules: neighbours differ in ≥2 of alignment / columns / surface / media; 1–3 dark or primary sections per page; never two identical patterns in a row.
 Each brief names a concrete construction (see the node vocabulary patterns), the focal element and the motion; each content note names the real facts used.
+House style (15): the home page uses at least two editorial details where the brief has the facts — hero edge bar (facts + main action on the photo's bottom edge, instead of a separate strip), facts row (three real numbers under a hairline), numbered photo captions, cards with a detail line and a price row, or one quote band over a photo. Name the detail in that section's brief. Repeated cards in one grid share the same construction so they line up.
 ${opts.instructions ? `\nAdmin instructions (follow these): ${opts.instructions}` : ""}
 
 Client brief (JSON):
@@ -599,7 +603,7 @@ interface SectionJob {
 
 export async function designSection(ai: Session, job: SectionJob, fix?: { previous: unknown; problems: string[] }): Promise<ComposedFields | null> {
   const ps = job.section;
-  const hints = [ps.role, job.cards.hero, job.cards.layout, job.cards.motif, job.cards.mask, ...ps.brief.toLowerCase().split(/[^a-z-]+/)];
+  const hints = ["clean", ps.role, job.cards.hero, job.cards.layout, job.cards.motif, job.cards.mask, ...ps.brief.toLowerCase().split(/[^a-z-]+/)];
   const ex = job.reference ? [] : pickExemplars(ps.role, hints, 3);
   const exText = ex
     .map((e) => `### Reference: ${e.key} (section background: ${e.background})\n${e.note}\n${JSON.stringify(e.section)}`)

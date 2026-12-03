@@ -48,6 +48,16 @@ function acfb_composed_nodes(array $s): array {
     return $nodes;
 }
 
+/** Heading text with `*phrase*` set as the accent voice (same split as emphasis() in composed.tsx). Escapes everything. */
+function acfb_emphasis(string $text): string {
+    $parts = preg_split('/\*([^*]+)\*/', $text, -1, PREG_SPLIT_DELIM_CAPTURE);
+    if (count($parts) === 1) return acfb_e($text);
+    $cls = acfb_cc()['emphasis'];
+    $out = '';
+    foreach ($parts as $i => $p) $out .= $i % 2 ? '<em class="' . esc_attr($cls) . '">' . acfb_e($p) . '</em>' : acfb_e($p);
+    return $out;
+}
+
 function acfb_children(array $nodes, ?string $id): array {
     return array_values(array_filter($nodes, fn ($n) => ($n['parent'] ?? null) === $id));
 }
@@ -85,7 +95,7 @@ function acfb_placement(array $n, array $w): string {
             $base = null;
             foreach (acfb_children($w['nodes'], $parent['id']) as $k) if (empty($k['place'])) { $base = $k['id']; break; }
             if ($base === $n['id']) {
-                $has_inset = (bool) array_filter(acfb_children($w['nodes'], $parent['id']), fn ($k) => ($k['place'] ?? '') === 'inset');
+                $has_inset = (bool) array_filter(acfb_children($w['nodes'], $parent['id']), fn ($k) => in_array($k['place'] ?? '', ['inset', 'inset-middle'], true));
                 $out[] = $has_inset ? $cc['layer']['baseUnderInset'] : $cc['layer']['baseChild'];
             }
         }
@@ -102,6 +112,7 @@ function acfb_box(array $n): string {
         !empty($n['pad']) ? $cc['pad'][$n['pad']] ?? '' : '',
         !empty($n['radius']) ? $cc['radius'][$n['radius']] ?? '' : '',
         !empty($n['shadow']) ? $cc['shadow'][$n['shadow']] ?? '' : '',
+        !empty($n['outline']) ? $cc['outline'] : '',
         !empty($n['width']) ? $cc['width'][$n['width']] ?? '' : ''
     );
 }
@@ -170,8 +181,8 @@ function acfb_render_node(array $n, array $w): void {
             $tag = $n['id'] === $w['h1'] ? 'h1' : (in_array($size, ['h3', 'lead', 'body'], true) ? 'h3' : 'h2');
             $cls = acfb_cx($cc['heading'], acfb_typo($n, 'h2', 'display'), $width ? $cc['width'][$width] : '', $place);
             $inner = ($n['motion'] ?? '') === 'mask-lines'
-                ? '<span class="' . esc_attr($cc['motionMask']) . '"><span class="' . esc_attr($cc['motionMaskInner']) . '">' . acfb_e($text) . '</span></span>'
-                : acfb_e($text);
+                ? '<span class="' . esc_attr($cc['motionMask']) . '"><span class="' . esc_attr($cc['motionMaskInner']) . '">' . acfb_emphasis($text) . '</span></span>'
+                : acfb_emphasis($text);
             echo '<' . $tag . $id . ' class="' . esc_attr($cls) . '"' . $m . '>' . $inner . '</' . $tag . '>';
             return;
         case 'text':
@@ -179,7 +190,7 @@ function acfb_render_node(array $n, array $w): void {
             echo '<p' . $id . ' class="' . esc_attr(acfb_cx($cc['text'], acfb_typo($n, 'body', 'body', $tone), $width ? $cc['width'][$width] : '', $place)) . '"' . $m . '>' . acfb_e($text) . '</p>';
             return;
         case 'label':
-            echo '<p' . $id . ' class="' . esc_attr(acfb_cx($cc['label'], acfb_typo($n, 'label', 'body', 'accent'), $place)) . '"' . $m . '>' . acfb_e($text) . '</p>';
+            echo '<p' . $id . ' class="' . esc_attr(acfb_cx($cc['label'], ($n['variant'] ?? '') === 'rule' ? $cc['labelRule'] : '', acfb_typo($n, 'label', 'body', 'accent'), $place)) . '"' . $m . '>' . acfb_e($text) . '</p>';
             return;
         case 'button':
             $v = in_array($n['variant'] ?? 'primary', ['primary', 'secondary', 'link'], true) ? ($n['variant'] ?? 'primary') : 'primary';
@@ -196,11 +207,15 @@ function acfb_render_node(array $n, array $w): void {
             echo '<span' . $id . ' class="' . esc_attr(acfb_cx($cc['icon'][$v], !empty($n['tone']) ? $cc['tone'][$n['tone']] : '', $place)) . '"' . $m . '>' . acfb_icon($n['icon'] ?? 'check', $sz) . '</span>';
             return;
         case 'badge':
-            $v = in_array($n['variant'] ?? 'pill', ['pill', 'circle', 'seal'], true) ? ($n['variant'] ?? 'pill') : 'pill';
+            $v = in_array($n['variant'] ?? 'pill', ['pill', 'circle', 'seal', 'tag'], true) ? ($n['variant'] ?? 'pill') : 'pill';
             $surface = !empty($n['surface']) ? $cc['surface'][$n['surface']] : $cc['badge']['defaultSurface'];
+            $caption = (string) (($n['items'] ?? [])[0] ?? '');
+            $body = $v === 'tag'
+                ? '<span><span class="' . esc_attr($cc['badge']['tagTitle']) . '">' . acfb_e($text) . '</span>' . ($caption !== '' ? '<span class="' . esc_attr($cc['badge']['tagCaption']) . '">' . acfb_e($caption) . '</span>' : '') . '</span>'
+                : '<span>' . acfb_e($text) . '</span>';
             echo '<div' . $id . ' class="' . esc_attr(acfb_cx($cc['badge']['base'], $cc['badge'][$v], $surface, !empty($n['shadow']) ? $cc['shadow'][$n['shadow']] : '', $place)) . '"' . $m . '>'
-                . (!empty($n['icon']) ? acfb_icon($n['icon'], $v === 'pill' ? 16 : 22) : '')
-                . '<span>' . acfb_e($text) . '</span></div>';
+                . (!empty($n['icon']) ? acfb_icon($n['icon'], $v === 'pill' ? 16 : ($v === 'tag' ? 28 : 22)) : '')
+                . $body . '</div>';
             return;
         case 'quote':
             $card = ($n['variant'] ?? '') === 'card';
@@ -276,7 +291,9 @@ function acfb_render_image(array $n, array $w, string $place, string $m): void {
             . '<div class="' . esc_attr($cc['placeholderText']) . '">Photo: ' . acfb_e($label) . '</div></div>';
     }
     echo '<figure data-node="' . esc_attr($n['id']) . '" class="' . esc_attr(acfb_cx($cc['figure'], empty($n['place']) ? $cc['figureFlow'] : '', !empty($n['width']) ? $cc['width'][$n['width']] : '', $auto ? $cc['imageFill'] : '', $place)) . '"' . $m . '>'
-        . '<div class="' . esc_attr(acfb_cx($shape, $auto ? $cc['imageFill'] : '', ($n['variant'] ?? '') === 'scrim' ? $cc['scrim'] : '')) . '">' . $inner . '</div></figure>';
+        . '<div class="' . esc_attr(acfb_cx($shape, $auto ? $cc['imageFill'] : '', ($n['variant'] ?? '') === 'scrim' ? $cc['scrim'] : '', ($n['variant'] ?? '') === 'scrim-side' ? $cc['scrimSide'] : '')) . '">' . $inner . '</div>'
+        . ((string) ($n['text'] ?? '') !== '' && !in_array($n['variant'] ?? '', ['scrim', 'scrim-side'], true) ? '<figcaption class="' . esc_attr($cc['caption']) . '">' . acfb_e((string) $n['text']) . '</figcaption>' : '')
+        . '</figure>';
 }
 
 /** Flexible Content layout "composed". */

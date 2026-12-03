@@ -113,7 +113,7 @@ export function Button({
   bg: Bg;
 }) {
   const style = ctx.tokens.buttonStyle;
-  const base = "inline-flex items-center justify-center rounded-(--btn-radius) px-6 py-3 text-base font-semibold transition-opacity hover:opacity-90";
+  const base = "inline-flex items-center justify-center whitespace-nowrap rounded-(--btn-radius) px-6 py-3 text-[0.9375rem] font-semibold transition-opacity hover:opacity-90";
   let cls: string;
   if (kind === "primary") {
     if (onColor(bg)) cls = "bg-(--c-bg) text-(--c-text)";

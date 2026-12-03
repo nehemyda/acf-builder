@@ -26,6 +26,7 @@ Root nodes stack vertically with a large gap between them. Most sections have **
 - `pad`: `none` … `xl`
 - `radius`: `none`, `mask` (the site's mask family), `soft`, `pill`, `circle`
 - `shadow`: `none` `soft` `lift`
+- `outline`: `true` gives a thin 1px border: the default look for cards (no shadow)
 - `width`: `auto` `small` (≈40%, for images placed on a corner) `narrow` `prose` `full`
 
 **Responsive rules (automatic):**
@@ -43,19 +44,21 @@ Root nodes stack vertically with a large gap between them. Most sections have **
 | `top-overhang` | The same at the top edge | Same, reduced |
 | `behind` | A decorative block offset behind the base (shape, colour panel, frame) | Same, smaller |
 | `inset` | Fills the base and anchors its content to the bottom: text **over a photo**. Use only with an `image` base that has `variant: scrim`, and give the placed `stack` `surface: overlay` (white text) | Same |
+| `inset-middle` | Like `inset`, but the content is vertically centred and left-aligned. Use with `variant: scrim-side` (photo darkened from the left) | Same |
+| `offset` | Fills the base, shifted ~20px down-right, behind it. Only for `shape` `variant: frame` | Same, smaller |
 
 **Allowed to overlap:** images, badges, shapes, cards (containers with a `surface`), display headings. **Never:** `text` or `list` (body text must not overlap anything).
 
 ## Content nodes
 | Type | Fields | Notes |
 |---|---|---|
-| `heading` | `text`, `size`, `font`, `weight`, `italic`, `tone`, `align` | `size`: `display-xl` (poster-scale hero), `display` (hero), `h1`, `h2` (section titles), `h3` (item titles). The first heading in a hero becomes the page's `<h1>` automatically |
+| `heading` | `text`, `size`, `font`, `weight`, `italic`, `tone`, `align` | `size`: `display-xl` (type-only poster hero), `display` (hero), `h1`, `h2` (section titles), `h3` (item titles). The first heading in a hero becomes the page's `<h1>` automatically. **Two-tone:** put the closing phrase in asterisks, `"Locally rooted. *Personally invested.*"`; it goes on its own line in the accent italic |
 | `text` | `text`, `size` (`lead`, `body`, `small`), `tone`, `width` | Body copy. Defaults to muted tone; `lead` defaults to ink. Keep it under ~65 characters per line (`width: prose`) |
-| `label` | `text`, `tone` | Small uppercase tracked label. **Only with real information** (place, category, time); at most 2 per section |
+| `label` | `text`, `tone`, `variant` (`plain` `rule`) | Small uppercase tracked label. `rule` adds a short hairline before it (the house-style section label). Short and specific; at most 2 per section |
 | `button` | `text`, `url`, `variant` (`primary` `secondary` `link`), `icon` | At most **one primary** per section. `link` gets an arrow automatically |
-| `image` | `img` (a client photo id, or a stock search of 3–6 concrete words), `alt`, `aspect`, `radius`, `shadow`, `width` | `aspect`: `square` `portrait` (4:5) `tall` (2:3) `landscape` (4:3) `wide` (16:9) `cinema` (21:9), or `auto` (fills its cell, e.g. a bento tile or a stretched grid child). `radius` defaults to the mask family |
+| `image` | `img` (a client photo id, or a stock search of 3–6 concrete words), `alt`, `aspect`, `radius`, `shadow`, `width`, `variant` (`plain` `scrim` `scrim-side`), `text` (optional caption under the photo) | `aspect`: `square` `portrait` (4:5) `tall` (2:3) `landscape` (4:3) `wide` (16:9) `cinema` (21:9), or `auto` (fills its cell, e.g. a bento tile or a stretched grid child). `radius` defaults to the mask family |
 | `icon` | `icon`, `variant` (`plain` `boxed`), `tone`, `size` (`h3` / `h2` for bigger) | Use only where it speeds scanning |
-| `badge` | `text`, `icon`, `variant` (`pill` `circle` `seal`), `surface` | **Only with a verified fact** from the brief |
+| `badge` | `text`, `icon`, `variant` (`pill` `circle` `seal` `tag`), `surface`, `items` | **Only with a verified fact** from the brief. `tag` = a small card: `text` is the big figure ("15 years"), `items[0]` the small caption ("of putting down roots"); place it on a photo corner |
 | `quote` | `text`, `items` = [name, source], `variant` (`large` `card`) | **Only real reviews** from the brief |
 | `list` | `items`, `variant` (`check` `dot` `number` `plain`), `icon`, `size` | `number` only for real sequences (steps) |
 | `rating` | `text` = 1–5 | Only with a real rating from the brief |
@@ -64,7 +67,7 @@ Root nodes stack vertically with a large gap between them. Most sections have **
 ## Decoration nodes (count toward the motif budget)
 | Type | Fields | Notes |
 |---|---|---|
-| `shape` | `variant` (`dot-grid` `line-grid` `circle` `ring` `arch` `bar` `grain`) | Usually a `layer` child with `place: behind` or a corner; often `hide: mobile` |
+| `shape` | `variant` (`dot-grid` `line-grid` `circle` `ring` `arch` `bar` `grain` `frame`) | Usually a `layer` child with `place: behind` or a corner; often `hide: mobile`. `frame` + `place: offset` = a thin outline offset behind a photo (house style; not counted as a motif) |
 | `watermark` | `text` (1–2 words), `align`, `variant` (`solid` `outline`) | A giant low-contrast word behind the section, decorative only. Max one per page |
 | `marquee` | `items` (3–8 short phrases), `variant` (`text` `outline`) | A scrolling strip of real phrases (services, neighbourhoods, dishes). Max one per page |
 
@@ -87,6 +90,7 @@ These are patterns to combine, not layouts to copy.
 - **Editorial column:** `grid` (12-col) → `label` + `divider` span 3; `stack` span 8 start 5 with a large heading and `prose` text.
 - **Info strip on a hero edge:** the next section uses `pad: none` and a `grid` `cols: 3` with `surface: dark`, `pad: md`, `radius: soft`, `shadow: lift` at the top. Only use this when the hero has room.
 - **Poster:** `stack` `align: start` → `heading` `size: display-xl`, then a `row` with `text` + `button`, then `marquee`.
+- **Clean photo hero (house style):** section `container: full`, `pad: none` → `layer` → `image` (`variant: scrim-side`, `radius: none`, `aspect: auto`) + `stack` (`place: inset-middle`, `surface: overlay`, `width: prose`, `align: start`) with a rule label, a two-tone `display` heading, a `lead` line and a button pair.
 - **Full-bleed photo hero:** section `container: full`, `pad: none` → `layer` → `image` (`variant: scrim`, `radius: none`, `aspect: auto`) + `stack` (`place: inset`, `surface: overlay`) with the heading, text and buttons. The scrim guarantees text contrast.
 - **Statement:** a `stack` with `align: center` and `width: prose` → `heading` `size: h1` + `text` `lead`, with `pad: xl` on the section. One per page.
 

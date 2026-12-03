@@ -26,7 +26,7 @@ function acfb_tokens(): array {
             'dark' => $c['dark'] ?? '', 'onDark' => $c['on_dark'] ?? '', 'accentOnDark' => $c['accent_on_dark'] ?? '',
             'button' => $c['button'] ?? '', 'onButton' => $c['on_button'] ?? '',
         ],
-        'fonts' => ['heading' => $d['fonts']['heading'] ?? 'Inter', 'body' => $d['fonts']['body'] ?? 'Inter'],
+        'fonts' => ['heading' => $d['fonts']['heading'] ?? 'Inter', 'body' => $d['fonts']['body'] ?? 'Inter', 'accent' => $d['fonts']['accent'] ?? ''],
         'radius' => $d['radius'] ?? 'md',
         'spacing' => $d['spacing'] ?? 'comfortable',
         'buttonStyle' => $d['button_style'] ?? 'solid',
@@ -61,10 +61,11 @@ function acfb_css_vars(): string {
         '--c-tint' => 'color-mix(in oklab, ' . $c['primary'] . ' 8%, ' . $c['background'] . ')',
         '--font-heading' => '"' . $t['fonts']['heading'] . '", ui-sans-serif, system-ui, sans-serif',
         '--font-body' => '"' . $t['fonts']['body'] . '", ui-sans-serif, system-ui, sans-serif',
+        '--font-accent' => '"' . ($t['fonts']['accent'] ?: $t['fonts']['heading']) . '", ui-serif, Georgia, serif',
         '--display-weight' => $t['displayWeight'] ?: '700',
         '--display-case' => $t['displayCase'] === 'upper' ? 'uppercase' : 'none',
         '--radius' => $radius,
-        '--btn-radius' => $pill ? '999px' : (in_array($t['mask'], ['sharp', 'cut'], true) ? '2px' : $radius),
+        '--btn-radius' => $pill ? '999px' : (in_array($t['mask'], ['sharp', 'cut'], true) ? '2px' : ($tables['btnRadius'][$t['radius']] ?? '6px')),
         '--mask-r' => $mask['r'],
         '--mask-clip' => $mask['clip'],
         '--sp-section' => $space,
@@ -105,7 +106,7 @@ function acfb_page_allows_overlay(): bool {
     if ($layout === 'composed') {
         if (in_array($first['background'] ?? '', ['dark', 'primary'], true)) return true;
         foreach (json_decode((string) ($first['nodes_json'] ?? ''), true) ?: [] as $n) {
-            if (($n['type'] ?? '') === 'image' && ($n['variant'] ?? '') === 'scrim') return true;
+            if (($n['type'] ?? '') === 'image' && in_array($n['variant'] ?? '', ['scrim', 'scrim-side'], true)) return true;
         }
     }
     return false;
@@ -179,7 +180,7 @@ function acfb_section_head(?string $title, ?string $intro, string $bg, bool $cen
 function acfb_button($cta, string $bg, string $kind = 'primary'): void {
     if (!is_array($cta) || empty($cta['label'])) return;
     $style = acfb_tokens()['buttonStyle'];
-    $base = 'inline-flex items-center justify-center rounded-(--btn-radius) px-6 py-3 text-base font-semibold transition-opacity hover:opacity-90';
+    $base = 'inline-flex items-center justify-center whitespace-nowrap rounded-(--btn-radius) px-6 py-3 text-[0.9375rem] font-semibold transition-opacity hover:opacity-90';
     if ($kind === 'primary') {
         if (acfb_on_color($bg)) $cls = 'bg-(--c-bg) text-(--c-text)';
         else $cls = $style === 'outline' ? 'border-2 border-(--c-primary) text-(--c-primary)' : 'bg-(--c-btn) text-(--c-on-btn)';

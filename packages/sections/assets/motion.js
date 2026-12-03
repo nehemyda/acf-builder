@@ -1,6 +1,6 @@
 /*
  * ACF Builder motion runtime (knowledge/05-motion.md). Shared by the preview and the WP theme.
- * - Reveals [data-motion] elements once, when 12% into the viewport (never replays).
+ * - Reveals [data-motion] elements once, as soon as they are 4% into the viewport (never replays).
  * - count-up animates the number in the text; parallax-soft drifts decorative layers.
  * - Does nothing for reduced-motion users or automation (screenshots, QA).
  * HEAD_SNIPPET must run in <head> before first paint to avoid a flash.
@@ -48,7 +48,7 @@ export function initMotion() {
         io.unobserve(e.target);
       });
     },
-    { rootMargin: "0px 0px -12% 0px" },
+    { rootMargin: "0px 0px -4% 0px" },
   );
 
   var parallax = [];

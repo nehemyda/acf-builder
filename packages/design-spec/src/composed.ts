@@ -33,7 +33,7 @@ export const SHIFTS = ["none", "down-sm", "down-md", "down-lg", "up-sm", "up-md"
 /** Positions inside a "layer" (knowledge/10-layer-recipes.md). The first child without a place is the base. */
 export const PLACES = [
   "top-left", "top-right", "bottom-left", "bottom-right", "center",
-  "left-overhang", "right-overhang", "bottom-overhang", "top-overhang", "behind", "inset",
+  "left-overhang", "right-overhang", "bottom-overhang", "top-overhang", "behind", "inset", "inset-middle", "offset",
 ] as const;
 export const MOTIONS = ["none", "fade", "rise", "slide-left", "slide-right", "mask-lines", "clip-reveal", "scale-in", "count-up", "parallax-soft"] as const;
 export const CONTAINER_KINDS = ["contained", "wide", "full"] as const;
@@ -42,15 +42,16 @@ export const SECTION_ROLES = ["hero", "intro", "proof", "offer", "story", "peopl
 /** Allowed values of the free-form `variant` field per node type (validated, repaired to the first). */
 export const NODE_VARIANTS: Partial<Record<NodeType, readonly string[]>> = {
   button: ["primary", "secondary", "link"],
-  badge: ["pill", "circle", "seal"],
-  shape: ["dot-grid", "line-grid", "circle", "ring", "arch", "bar", "grain"],
+  badge: ["pill", "circle", "seal", "tag"],
+  shape: ["dot-grid", "line-grid", "circle", "ring", "arch", "bar", "grain", "frame"],
+  label: ["plain", "rule"],
   divider: ["line", "short"],
   list: ["check", "dot", "number", "plain"],
   quote: ["large", "card"],
   marquee: ["text", "outline"],
   icon: ["plain", "boxed"],
   watermark: ["solid", "outline"],
-  image: ["plain", "scrim"],
+  image: ["plain", "scrim", "scrim-side"],
 };
 
 /**
@@ -64,13 +65,13 @@ export const ComposedNode = z.object({
   type: z.enum(NODE_TYPES),
 
   // ---- content
-  text: z.string().max(400).optional().describe("heading/text/label/button/badge/quote/watermark text; rating: 1-5"),
-  items: z.array(z.string().max(90)).max(10).optional().describe("list bullets, marquee items, quote [name, source]"),
+  text: z.string().max(400).optional().describe("heading/text/label/button/badge/quote/watermark text; rating: 1-5. In a heading, *a phrase in asterisks* is set in the accent italic (two-tone headline). image: an optional caption under the photo"),
+  items: z.array(z.string().max(90)).max(10).optional().describe("list bullets, marquee items, quote [name, source], badge tag [caption]"),
   url: z.string().max(300).optional().describe('button/link target: "/", "/<page-slug>", tel:, mailto:, https://'),
   image: ImageRef.optional(),
   icon: z.enum(ICONS).optional(),
   variant: z.string().max(20).optional().describe(
-    "image: plain|scrim · watermark: solid|outline · button: primary|secondary|link · badge: pill|circle|seal · shape: dot-grid|line-grid|circle|ring|arch|bar|grain · divider: line|short · list: check|dot|number|plain · quote: large|card · marquee: text|outline · icon: plain|boxed",
+    "image: plain|scrim|scrim-side · label: plain|rule · watermark: solid|outline · button: primary|secondary|link · badge: pill|circle|seal|tag · shape: dot-grid|line-grid|circle|ring|arch|bar|grain|frame · divider: line|short · list: check|dot|number|plain · quote: large|card · marquee: text|outline · icon: plain|boxed",
   ),
 
   // ---- typography
@@ -87,6 +88,7 @@ export const ComposedNode = z.object({
   gap: z.enum(SPACE).optional(),
   radius: z.enum(RADII).optional().describe('"mask" = the site\'s mask family (arch, pill, corner…)'),
   shadow: z.enum(["none", "soft", "lift"]).optional(),
+  outline: z.boolean().optional().describe("thin 1px border (cards, panels)"),
   width: z.enum(WIDTHS).optional(),
   aspect: z.enum(ASPECTS).optional(),
   justify: z.enum(["start", "center", "end", "between"]).optional(),
@@ -176,6 +178,24 @@ export function checkComposed(f: ComposedFields): NodeIssue[] {
     byId.set(n.id, n);
   }
 
+  // An "auto" image fills its cell, so something else must give the cell a height (a layer base, a bento
+  // row span, a 12-column row with text beside it). In an equal-column grid or a plain stack nothing does:
+  // the image is 0px tall until it loads and the page jumps. Give it a fixed shape instead.
+  for (const n of f.nodes) {
+    if (n.type !== "image" || (n.aspect && n.aspect !== "auto")) continue;
+    let p = n.parent ? byId.get(n.parent) : undefined;
+    let sized = false;
+    while (p) {
+      if (p.type === "layer") { sized = true; break; }
+      if (p.type === "grid") {
+        sized = !p.cols || f.nodes.some((k) => k.parent === p!.id && k.rowSpan && k.rowSpan > 1);
+        break;
+      }
+      p = p.parent ? byId.get(p.parent) : undefined;
+    }
+    if (!sized) n.aspect = "landscape";
+  }
+
   // layers need an in-flow base child
   for (const n of f.nodes) {
     if (n.type !== "layer") continue;
@@ -184,7 +204,7 @@ export function checkComposed(f: ComposedFields): NodeIssue[] {
       delete kids[0]!.place;
       issues.push({ level: "warning", node: n.id, message: `Layer ${n.id} had no base child; first child made the base` });
     }
-    const placed = kids.filter((k) => k.place && k.place !== "behind").length;
+    const placed = kids.filter((k) => k.place && k.place !== "behind" && k.place !== "offset").length;
     if (placed > 2) issues.push({ level: "warning", node: n.id, message: `Layer ${n.id} overlaps ${placed} elements (max 2 per recipe)` });
     for (const k of kids) {
       if (k.place && (k.type === "text" || k.type === "list")) {
@@ -206,6 +226,12 @@ export function checkComposed(f: ComposedFields): NodeIssue[] {
   if (count((n) => n.type === "heading") === 0) issues.push({ level: "warning", message: "Section has no heading" });
   return issues;
 }
+
+/** Places that put a text stack over the layer's (scrim) image base. */
+export const INSET_PLACES = ["inset", "inset-middle"] as const;
+export const isInsetPlace = (p: string | undefined) => p === "inset" || p === "inset-middle";
+/** Image variants that darken the photo so text can sit on it. */
+export const isScrim = (v: string | undefined) => v === "scrim" || v === "scrim-side";
 
 /** Children of a node (or of the root when id is null), in list order. */
 export function childrenOf(nodes: ComposedNode[], id: string | null): ComposedNode[] {

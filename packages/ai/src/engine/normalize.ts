@@ -72,6 +72,7 @@ export function normalizeComposed(
       gap: n.gap,
       radius: n.radius,
       shadow: n.shadow,
+      outline: n.outline || undefined,
       width: n.width,
       aspect: n.aspect,
       justify: n.justify,

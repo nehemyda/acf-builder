@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react";
-import type { DesignSpec, PageSectionT } from "@acfb/design-spec";
+import { isScrim, type DesignSpec, type PageSectionT } from "@acfb/design-spec";
 import type { RenderCtx } from "./primitives";
 import { AboutSplit, FeaturesGrid, Header, Hero, ServicesList, Stats, TrustBar } from "./sections-a";
 import { Contact, CtaBanner, Faq, Footer, Gallery, MenuPricing, Team, Testimonials } from "./sections-b";
@@ -48,7 +48,7 @@ export function pageAllowsOverlay(page: DesignSpec["pages"][number]): boolean {
   const first = page.sections[0];
   if (!first) return false;
   if (first.type === "hero") return first.variant === "full-bg-image";
-  if (first.type === "composed") return first.background === "dark" || first.background === "primary" || first.fields.nodes.some((n) => n.type === "image" && n.variant === "scrim");
+  if (first.type === "composed") return first.background === "dark" || first.background === "primary" || first.fields.nodes.some((n) => n.type === "image" && isScrim(n.variant));
   return false;
 }
 

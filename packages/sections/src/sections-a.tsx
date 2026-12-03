@@ -35,7 +35,7 @@ export function Header({
   const right = (
     <div className="hidden items-center gap-4 lg:flex">
       {f.showPhone && f.phone && (
-        <a href={`tel:${f.phone.replace(/[^+\d]/g, "")}`} className="flex items-center gap-1.5 text-sm font-semibold">
+        <a href={`tel:${f.phone.replace(/[^+\d]/g, "")}`} className="flex items-center gap-1.5 whitespace-nowrap text-sm font-semibold">
           <Phone size={16} /> {f.phone}
         </a>
       )}

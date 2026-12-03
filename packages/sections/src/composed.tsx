@@ -5,7 +5,7 @@
  */
 import type { CSSProperties, ReactNode } from "react";
 import { ImageIcon, Star } from "lucide-react";
-import { childrenOf, type ComposedNode, type Section } from "@acfb/design-spec";
+import { childrenOf, isInsetPlace, isScrim, type ComposedNode, type Section } from "@acfb/design-spec";
 import { CC } from "./composed-classes";
 import { cx, Icon, type RenderCtx } from "./primitives";
 import { MOTION } from "./tokens";
@@ -43,7 +43,7 @@ function placement(n: ComposedNode, w: Walk): string {
   if (parent?.type === "layer") {
     if (n.place) out.push(CC.layer.place[n.place]);
     else if (childrenOf(w.nodes, parent.id).find((k) => !k.place)?.id === n.id) {
-      out.push(childrenOf(w.nodes, parent.id).some((k) => k.place === "inset") ? CC.layer.baseUnderInset : CC.layer.baseChild);
+      out.push(childrenOf(w.nodes, parent.id).some((k) => isInsetPlace(k.place)) ? CC.layer.baseUnderInset : CC.layer.baseChild);
     }
   }
   if (n.shift) out.push(CC.shift[n.shift]);
@@ -58,8 +58,16 @@ function box(n: ComposedNode): string {
     n.pad && CC.pad[n.pad],
     n.radius && CC.radius[n.radius],
     n.shadow && CC.shadow[n.shadow],
+    n.outline && CC.outline,
     n.width && CC.width[n.width],
   );
+}
+
+/** Heading text with `*phrase*` set as the accent voice (same split as acfb_emphasis() in composed.php). */
+export function emphasis(text: string): ReactNode {
+  const parts = text.split(/\*([^*]+)\*/);
+  if (parts.length === 1) return text;
+  return parts.map((p, i) => (i % 2 ? <em key={i} className={CC.emphasis}>{p}</em> : p));
 }
 
 function typo(n: ComposedNode, defaults: { size: keyof typeof CC.size; font: "display" | "body"; tone?: keyof typeof CC.tone }): string {
@@ -126,14 +134,14 @@ function NodeView({ n, w }: { n: ComposedNode; w: Walk }): ReactNode {
         return (
           <Tag data-node={n.id} className={cls} {...m}>
             <span className={CC.motionMask}>
-              <span className={CC.motionMaskInner}>{n.text}</span>
+              <span className={CC.motionMaskInner}>{emphasis(n.text ?? "")}</span>
             </span>
           </Tag>
         );
       }
       return (
         <Tag data-node={n.id} className={cls} {...m}>
-          {n.text}
+          {emphasis(n.text ?? "")}
         </Tag>
       );
     }
@@ -145,7 +153,7 @@ function NodeView({ n, w }: { n: ComposedNode; w: Walk }): ReactNode {
       );
     case "label":
       return (
-        <p data-node={n.id} className={cx(CC.label, typo(n, { size: "label", font: "body", tone: "accent" }), place)} {...m}>
+        <p data-node={n.id} className={cx(CC.label, n.variant === "rule" && CC.labelRule, typo(n, { size: "label", font: "body", tone: "accent" }), place)} {...m}>
           {n.text}
         </p>
       );
@@ -168,11 +176,18 @@ function NodeView({ n, w }: { n: ComposedNode; w: Walk }): ReactNode {
         </span>
       );
     case "badge": {
-      const v = (n.variant ?? "pill") as "pill" | "circle" | "seal";
+      const v = (n.variant ?? "pill") as "pill" | "circle" | "seal" | "tag";
       return (
         <div data-node={n.id} className={cx(CC.badge.base, CC.badge[v], n.surface ? CC.surface[n.surface] : CC.badge.defaultSurface, n.shadow && CC.shadow[n.shadow], place)} {...m}>
-          {n.icon && <Icon name={n.icon} size={v === "pill" ? 16 : 22} />}
-          <span>{n.text}</span>
+          {n.icon && <Icon name={n.icon} size={v === "pill" ? 16 : v === "tag" ? 28 : 22} />}
+          {v === "tag" ? (
+            <span>
+              <span className={CC.badge.tagTitle}>{n.text}</span>
+              {n.items?.[0] && <span className={CC.badge.tagCaption}>{n.items[0]}</span>}
+            </span>
+          ) : (
+            <span>{n.text}</span>
+          )}
         </div>
       );
     }
@@ -282,7 +297,8 @@ function ImageNode({ n, w, place, m }: { n: ComposedNode; w: Walk; place: string
   );
   return (
     <figure data-node={n.id} className={cx(CC.figure, !n.place && CC.figureFlow, n.width && CC.width[n.width], (n.aspect ?? "auto") === "auto" && CC.imageFill, place)} {...m}>
-      <div className={cx(shape, (n.aspect ?? "auto") === "auto" && CC.imageFill, n.variant === "scrim" && CC.scrim)}>{inner}</div>
+      <div className={cx(shape, (n.aspect ?? "auto") === "auto" && CC.imageFill, n.variant === "scrim" && CC.scrim, n.variant === "scrim-side" && CC.scrimSide)}>{inner}</div>
+      {n.text && !isScrim(n.variant) && <figcaption className={CC.caption}>{n.text}</figcaption>}
     </figure>
   );
 }

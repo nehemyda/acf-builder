@@ -39,7 +39,8 @@ export const Tokens = z.object({
     button: hex.optional(),
     onButton: hex.optional(),
   }),
-  fonts: z.object({ heading: z.enum(FONTS), body: z.enum(FONTS) }),
+  /** accent: the italic second voice of two-tone headings (`*phrase*`); defaults to the heading face. */
+  fonts: z.object({ heading: z.enum(FONTS), body: z.enum(FONTS), accent: z.enum(FONTS).optional() }),
   radius: z.enum(["none", "sm", "md", "lg", "full"]),
   spacing: z.enum(["compact", "comfortable", "spacious"]),
   buttonStyle: z.enum(["solid", "outline", "pill"]),

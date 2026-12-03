@@ -10,9 +10,9 @@ Type is the fastest way to make a site look designed. It carries most of the per
 
 ## Scale
 - Use a modular scale: ratio **1.2 on mobile**, **1.25–1.333 on desktop**, fluid between the two. Round sizes to whole pixels.
-- Body text is **17–18px**, or 18–20px on editorial and premium sites, and never under 16px. Small or meta text is 13–14px and never decorative.
-- **H2:** 36–56px on desktop, 28–36px on mobile.
-- **Hero display:** 56–96px on desktop, up to about 8rem for typographic and poster heroes; 40–56px on mobile.
+- Body text is **16–17px**; card descriptions and facts 14–15px; never under 14px. Labels are 11–12px uppercase.
+- **H2:** 36–48px on desktop, 30–36px on mobile.
+- **Hero display:** 56–76px on desktop, up to 112px only for a type-only poster hero; 40–52px on mobile. Bigger reads as shouting, not as premium.
 - Make big jumps. Hero display should be **3× body size or more**. Timid steps (1.1×) look unplanned.
 - Below the hero, use at most 3 distinct body-text sizes on a page.
 
@@ -35,9 +35,9 @@ Type is the fastest way to make a site look designed. It carries most of the per
 ## Type as image (choose one per site, if the direction allows)
 - **Oversized word or phrase:** 10–20vw, bleeding past the container edge, as the hero or as a section divider.
 - **Watermark:** a giant outlined or very low-contrast word behind a section, decorative only. Mark it `aria-hidden`, and it must not collide with real text.
-- **Mixed treatment:** one short phrase in the display face's italic, or a second line in the muted colour. **Once per page at most.** Highlighting one word in accent colour in every heading is a template tell.
+- **Two-tone headline (house style, 15):** the closing phrase in `*asterisks*` is set on its own line in the accent italic. Use it on the hero and 2–4 section titles per page. Never highlight a single word mid-sentence.
 - **Large numerals** for real stats, prices or steps, set in the display face.
 
 ## Labels
-- A small uppercase label above a heading is allowed **only when it carries information** the heading doesn't, such as a category, location or time. Use it at most 3 times per page. Never use one on every section.
+- A small uppercase label after a hairline (`variant: rule`) sits above most section titles. Keep it short and specific ("What we do", "Visit us in Wells"), never generic filler like "Welcome".
 - Do not number sections ("01 / Services") unless the content is truly a sequence, like steps.

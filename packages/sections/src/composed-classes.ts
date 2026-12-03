@@ -23,7 +23,7 @@ export const CC = {
       lg: "py-(--sp-lg)",
       xl: "py-(--sp-xl)",
     },
-    root: "relative z-10 flex flex-col gap-12 md:gap-16",
+    root: "relative z-10 flex flex-col gap-10 md:gap-14",
   },
 
   /** Surfaces set the --s-* variables every descendant reads (tones, buttons, lines). */
@@ -51,15 +51,15 @@ export const CC = {
   },
 
   size: {
-    "display-xl": "text-[clamp(3.25rem,10.5vw,9.5rem)] leading-[0.92] tracking-[-0.035em]",
-    display: "text-[clamp(2.75rem,6.4vw,5.75rem)] leading-[0.98] tracking-[-0.03em]",
-    h1: "text-[clamp(2.25rem,4.6vw,4.25rem)] leading-[1.04] tracking-[-0.025em]",
-    h2: "text-[clamp(2rem,3.6vw,3.25rem)] leading-[1.08] tracking-[-0.02em]",
-    h3: "text-[clamp(1.25rem,1.7vw,1.625rem)] leading-[1.22] tracking-[-0.01em]",
-    lead: "text-[clamp(1.125rem,1.45vw,1.375rem)] leading-[1.55]",
-    body: "text-[1.0625rem] leading-[1.68]",
-    small: "text-[0.9375rem] leading-[1.55]",
-    label: "text-[0.8125rem] font-semibold uppercase leading-[1.4] tracking-[0.1em]",
+    "display-xl": "text-[clamp(3rem,8vw,7rem)] leading-[0.95] tracking-[-0.035em]",
+    display: "text-[clamp(2.5rem,5.6vw,4.75rem)] leading-[1] tracking-[-0.03em]",
+    h1: "text-[clamp(2.125rem,4.2vw,3.75rem)] leading-[1.05] tracking-[-0.025em]",
+    h2: "text-[clamp(1.875rem,3.4vw,3rem)] leading-[1.1] tracking-[-0.022em]",
+    h3: "text-[clamp(1.125rem,1.4vw,1.375rem)] leading-[1.25] tracking-[-0.01em]",
+    lead: "text-[clamp(1.0625rem,1.2vw,1.1875rem)] leading-[1.6]",
+    body: "text-[1rem] leading-[1.7]",
+    small: "text-[0.875rem] leading-[1.55]",
+    label: "text-[0.75rem] font-bold uppercase leading-[1.4] tracking-[0.16em]",
   },
   font: {
     display: "font-(family-name:--font-heading) font-(--display-weight) [text-transform:var(--display-case)]",
@@ -72,6 +72,10 @@ export const CC = {
     bold: "font-bold",
   },
   italic: "italic",
+  /** `*closing phrase*` in a heading: the second voice of a two-tone headline, on its own line (accent face, italic, accent colour). */
+  emphasis: "block font-(family-name:--font-accent) font-normal italic text-(--s-accent)",
+  /** Thin border for cards and panels (`outline: true`). */
+  outline: "border border-(--s-line)",
   textAlign: {
     start: "text-left",
     center: "text-center",
@@ -224,6 +228,8 @@ export const CC = {
       "bottom-overhang": "relative z-20 mx-4 -mt-14 md:mx-12 md:-mt-28",
       "top-overhang": "relative z-20 order-first mx-4 -mb-14 md:mx-12 md:-mb-28",
       inset: "relative z-20 col-start-1 row-start-1 flex flex-col justify-end self-stretch px-5 pt-28 pb-10 sm:px-10 md:px-16 md:pt-36 md:pb-16",
+      "inset-middle": "relative z-20 col-start-1 row-start-1 flex flex-col justify-center self-stretch px-5 py-24 sm:px-10 md:px-16 md:py-28",
+      offset: "pointer-events-none absolute inset-0 z-0 translate-x-3 translate-y-3 md:translate-x-5 md:translate-y-5",
       behind: "pointer-events-none absolute -right-4 -top-4 z-0 h-2/3 w-2/3 md:-right-8 md:-top-8",
     },
   },
@@ -232,11 +238,13 @@ export const CC = {
   heading: "min-w-0 text-balance [overflow-wrap:break-word]",
   text: "min-w-0 text-pretty",
   label: "min-w-0",
+  /** Label variant "rule": a short hairline before the text. */
+  labelRule: "inline-flex items-center gap-3 before:h-px before:w-8 before:shrink-0 before:bg-current before:opacity-60",
   button: {
-    base: "group inline-flex min-h-11 items-center justify-center gap-2 font-(family-name:--font-body) text-[0.9875rem] font-semibold transition-[transform,background-color,color,opacity] duration-200 ease-out active:scale-[0.97]",
-    primary: "rounded-(--btn-radius) bg-(--s-btn) px-7 py-3.5 text-(--s-on-btn) hover:opacity-90",
-    secondary: "rounded-(--btn-radius) border border-current px-7 py-3.5 text-(--s-fg) hover:bg-(--s-fg)/5",
-    link: "px-0 py-2 text-(--s-fg) underline decoration-(--s-accent) decoration-2 underline-offset-[6px] hover:decoration-(--s-fg)",
+    base: "group inline-flex min-h-11 items-center justify-center gap-2 font-(family-name:--font-body) text-[0.9375rem] font-semibold transition-[transform,background-color,color,opacity] duration-200 ease-out active:scale-[0.97]",
+    primary: "rounded-(--btn-radius) bg-(--s-btn) px-6 py-3 text-(--s-on-btn) hover:opacity-90",
+    secondary: "rounded-(--btn-radius) border border-(--s-line) px-6 py-3 text-(--s-fg) hover:border-current",
+    link: "px-0 py-1.5 font-bold text-(--s-fg) underline decoration-(--s-line) decoration-1 underline-offset-[10px] hover:decoration-current",
     icon: "transition-transform duration-200 group-hover:translate-x-1",
   },
   figure: "min-w-0",
@@ -244,6 +252,9 @@ export const CC = {
   imageShape: "overflow-hidden",
   image: "block h-full w-full object-cover transition-transform duration-500 ease-out",
   imageFill: "h-full",
+  /** Image `text` = a small caption under the photo ("01 — The headland at half tide"). */
+  caption: "mt-3 text-[0.8125rem] leading-snug text-(--s-muted)",
+  scrimSide: "relative min-h-[36rem] *:absolute *:inset-0 after:pointer-events-none after:absolute after:inset-0 after:bg-linear-to-r after:from-black/80 after:via-black/50 after:to-black/10 md:min-h-[40rem]",
   scrim: "relative min-h-[36rem] *:absolute *:inset-0 after:pointer-events-none after:absolute after:inset-0 after:bg-linear-to-t after:from-black/75 after:via-black/35 after:to-black/5 md:min-h-[40rem]",
   placeholder: "relative flex h-full w-full items-end overflow-hidden bg-linear-135 from-(--c-primary) to-(--c-secondary)",
   placeholderIcon: "absolute inset-0 grid place-items-center text-(--c-on-primary) opacity-30",
@@ -251,13 +262,16 @@ export const CC = {
   placeholderMin: "min-h-64",
   icon: {
     plain: "inline-flex shrink-0 text-(--s-accent)",
-    boxed: "inline-grid size-14 shrink-0 place-items-center rounded-(--radius) bg-(--s-accent)/12 text-(--s-accent)",
+    boxed: "inline-grid size-12 shrink-0 place-items-center rounded-full bg-(--s-accent)/10 text-(--s-accent)",
   },
   badge: {
     base: "inline-flex items-center gap-2 font-(family-name:--font-body) font-semibold",
     pill: "rounded-full px-4 py-2 text-sm",
     circle: "size-28 flex-col justify-center rounded-full p-3 text-center text-sm leading-tight md:size-36 md:text-base",
     seal: "size-28 flex-col justify-center rounded-full border-2 border-dashed border-current p-4 text-center text-xs uppercase leading-tight tracking-[0.08em] md:size-36 md:text-sm",
+    tag: "flex-row rounded-(--radius) px-5 py-4 text-left shadow-[0_14px_40px_-14px_color-mix(in_oklab,var(--c-text)_28%,transparent)]",
+    tagTitle: "block font-(family-name:--font-heading) text-2xl leading-none tracking-[-0.02em] md:text-3xl",
+    tagCaption: "mt-1.5 block text-[0.6875rem] font-bold uppercase leading-tight tracking-[0.14em] opacity-80",
     defaultSurface: "bg-(--c-primary) text-(--c-on-primary)",
   },
   quote: {
@@ -293,6 +307,7 @@ export const CC = {
     ring: "aspect-square w-full min-w-24 rounded-full border-2 border-(--s-accent)/40",
     arch: "h-full min-h-40 w-full rounded-t-full bg-(--s-accent)/12",
     bar: "h-3 w-full rounded-full bg-(--s-accent)",
+    frame: "h-full w-full rounded-(--radius) border border-(--s-accent)/45",
     grain: "absolute inset-0 opacity-[0.07] mix-blend-multiply bg-[url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E\")]",
   },
   watermark: {

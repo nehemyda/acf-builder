@@ -17,8 +17,8 @@ QA and Admin review keep this list up to date. When banning one default produces
 ## Typography
 - Inter, Poppins, Roboto, Open Sans, Montserrat, Lato or Arial as the display face. Also Space Grotesk as the "safe alternative" by reflex; use it only when the deck deals it.
 - One font family at a single weight everywhere; 500/600 for everything.
-- One accent-coloured or italic word in every heading.
-- An uppercase label above every heading; decorative section numbers ("01 —") on non-sequences.
+- One accent-coloured or italic word in the middle of headings, or a two-tone headline on every single section (house style: hero + 2–4 titles).
+- Generic labels ("Welcome", "About us" above an About heading); decorative section numbers ("01 —") on non-sequences.
 - Timid scale (H1 barely larger than H2); centred body paragraphs longer than 3 lines.
 
 ## Layout
