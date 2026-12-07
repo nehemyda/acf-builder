@@ -30,6 +30,11 @@ export default async function StartPage({ params }: PageProps<"/start/[org]">) {
       <div className="mb-8">
         <p className="text-sm font-medium text-primary">{org.name}</p>
         <h1 className="mt-1 text-3xl font-semibold tracking-tight">{draft ? draft.project.name : "Start your website"}</h1>
+        {draft && (
+          <p className="mt-2 text-sm text-muted">
+            Order ID <span className="font-mono text-foreground">{draft.project.orderId}</span> — quote it if you contact us.
+          </p>
+        )}
         <p className="mt-2 max-w-2xl text-muted">
           {draft
             ? "Tell us about your business. Your answers save automatically — you can close this page and continue later from the link we emailed you."

@@ -148,6 +148,20 @@
       "when": 1796673892382,
       "tag": "0020_platform_overview",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796683224260,
+      "tag": "0021_partner_ids",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796683956120,
+      "tag": "0022_one_website_per_client",
+      "breakpoints": true
     }
   ]
 }

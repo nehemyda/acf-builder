@@ -35,7 +35,7 @@ export async function startIntake(orgSlug: string, _prev: StartState, formData: 
   if (!(await allowStart())) return { error: "Too many forms started from this network. Please try again in an hour." };
 
   const existing = await db.query.user.findFirst({ columns: { id: true }, where: eq(user.email, email) });
-  if (existing) return { existing: true, error: "This email already has an account. Log in to start a new website from your portal." };
+  if (existing) return { existing: true, error: "This email already has an account. For another website, use a different email or contact us — each website is a separate order." };
 
   const ip = await clientIp();
   const projectId = await withDbContext({ orgId: org.id }, async () => {

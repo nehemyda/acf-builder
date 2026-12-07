@@ -17,10 +17,9 @@ export default async function SettingsPage() {
   const org = await db.query.organizations.findFirst({ where: eq(organizations.id, u.organizationId) });
   const intake = readIntakeSettings(org?.settings);
   const times = await stageTimes(u.organizationId);
-  // The short link (/start) opens this agency's form unless another agency is set as the default.
+  // Each partner has its own public form link, by PID: submissions become this partner's leads.
   const base = process.env.APP_URL ?? "http://localhost:3000";
-  const isDefault = !process.env.PUBLIC_FORM_AGENCY || process.env.PUBLIC_FORM_AGENCY === org?.slug;
-  const formUrl = isDefault ? `${base}/start` : `${base}/start/${org?.slug ?? ""}`;
+  const formUrl = `${base}/start/${u.organizationPid}`;
 
   return (
     <>

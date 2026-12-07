@@ -2,10 +2,11 @@ import "server-only";
 import { cache } from "react";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { db, memberships, organizations, projects, and, eq, withDbContext } from "@acfb/db";
+import { db, memberships, organizations, projects, and, eq, sql, withDbContext } from "@acfb/db";
 import { isAdmin, isStaff, type Role } from "@acfb/shared";
 import { auth } from "./auth";
-import "./db-context"; // registers the Row Level Security context for every query in this request
+import "./db-context";
+import { isAgId, isOrderId } from "./ids"; // registers the Row Level Security context for every query in this request
 
 export interface CurrentUser {
   id: string;
@@ -14,6 +15,8 @@ export interface CurrentUser {
   role: Role;
   organizationId: string;
   organizationName: string;
+  /** Partner ID (PID) of the user's agency, e.g. "PRBS". */
+  organizationPid: string;
   clientId: string | null;
 }
 
@@ -32,6 +35,7 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
       organizationId: memberships.organizationId,
       clientId: memberships.clientId,
       organizationName: organizations.name,
+      organizationPid: organizations.pid,
     })
     .from(memberships)
     .innerJoin(organizations, eq(organizations.id, memberships.organizationId))
@@ -72,10 +76,18 @@ export async function requireClient(): Promise<CurrentUser & { clientId: string 
  * Tenant isolation is enforced here (Postgres RLS is planned, see docs/05).
  */
 export async function getAccessibleProject(u: CurrentUser, projectId: string) {
-  if (!/^[0-9a-f-]{36}$/i.test(projectId)) return null;
+  // By internal id, the client's AG-ID (one website per client; as in URLs) or the order ID.
+  const byAg = isAgId(projectId);
+  const byOrder = isOrderId(projectId);
+  if (!byAg && !byOrder && !/^[0-9a-f-]{36}$/i.test(projectId)) return null;
+  const match = byAg
+    ? sql`${projects.clientId} = (select c.id from clients c where c.ag_id = ${projectId.toUpperCase()})`
+    : byOrder
+      ? eq(projects.orderId, projectId.toUpperCase())
+      : eq(projects.id, projectId);
   const where =
     u.role === "client"
-      ? and(eq(projects.id, projectId), eq(projects.organizationId, u.organizationId), eq(projects.clientId, u.clientId ?? ""))
-      : and(eq(projects.id, projectId), eq(projects.organizationId, u.organizationId));
+      ? and(match, eq(projects.organizationId, u.organizationId), eq(projects.clientId, u.clientId ?? ""))
+      : and(match, eq(projects.organizationId, u.organizationId));
   return (await db.query.projects.findFirst({ where })) ?? null;
 }

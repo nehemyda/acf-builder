@@ -464,6 +464,10 @@ async function main() {
     const template = buildFormTemplate(CLIENT.industry);
     const { score, missingRequired } = computeCompleteness(template, ANSWERS);
     if (missingRequired.length) throw new Error(`Demo answers miss required fields: ${missingRequired.map((m) => m.fieldId).join(", ")}`);
+    // One website per client: a second demo website for the same business is a new client (new order).
+    if (await db.query.projects.findFirst({ columns: { id: true }, where: eq(projects.clientId, client!.id) })) {
+      [client] = await db.insert(clients).values({ organizationId: org.id, businessName: CLIENT.business, contactName: CLIENT.contact, contactEmail: CLIENT.email }).returning();
+    }
     [p] = await db.insert(projects).values({ organizationId: org.id, clientId: client!.id, name: PROJECT_NAME, industry: CLIENT.industry, status: "draft", designSpeed: SPEED }).returning();
     await db.insert(formSubmissions).values({ projectId: p!.id, version: 0, templateVersion: template.version, data: ANSWERS, completeness: score, isDraft: true });
     await db.insert(formSubmissions).values({ projectId: p!.id, version: 1, templateVersion: template.version, data: ANSWERS, completeness: score, isDraft: false, submittedBy: clientUser!.id, submittedAt: new Date() });

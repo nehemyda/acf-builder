@@ -6,6 +6,7 @@ import { isAdmin, PIPELINE_COLUMNS, type ProjectStatus } from "@acfb/shared";
 import { describeAudit } from "@/components/history";
 import { Badge, Card, PageHeader, StatusBadge } from "@/components/ui";
 import { buildTotal, minutes, stageTimes } from "@/lib/eta";
+import { clientPath } from "@/lib/ids";
 import { requireStaff } from "@/lib/session";
 import { timeAgo } from "@/lib/utils";
 import { DONE, NEEDS_YOU, WAITING_CLIENT, WORKING } from "@/lib/next-step";
@@ -24,15 +25,15 @@ function Stat({ label, value, hint, href }: { label: string; value: string; hint
   return href ? <Link href={href}>{body}</Link> : body;
 }
 
-type Item = { id: string; name: string; status: ProjectStatus; updatedAt: Date; clientName: string };
+type Item = { id: string; orderId: string; name: string; status: ProjectStatus; updatedAt: Date; clientName: string; agId: string };
 
-function ProjectList({ items, label, empty, icon }: { items: Item[]; label: (s: ProjectStatus) => string; empty: string; icon: React.ReactNode }) {
+function ProjectList({ items, label, empty, icon, pid }: { items: Item[]; label: (s: ProjectStatus) => string; empty: string; icon: React.ReactNode; pid: string }) {
   if (!items.length) return <p className="py-6 text-center text-sm text-muted">{empty}</p>;
   return (
     <ul className="divide-y divide-border">
       {items.map((p) => (
         <li key={p.id}>
-          <Link href={`/admin/projects/${p.id}`} className="flex items-center gap-3 py-2.5 hover:bg-background">
+          <Link href={clientPath(pid, p.agId)} className="flex items-center gap-3 py-2.5 hover:bg-background">
             <span className="shrink-0 text-muted">{icon}</span>
             <div className="min-w-0 flex-1">
               <div className="truncate text-sm font-medium">{p.name}</div>
@@ -59,7 +60,7 @@ export default async function Dashboard() {
 
   const pick = (statuses: ProjectStatus[], limit = 8) =>
     db
-      .select({ id: projects.id, name: projects.name, status: projects.status, updatedAt: projects.updatedAt, clientName: clients.businessName })
+      .select({ id: projects.id, orderId: projects.orderId, name: projects.name, status: projects.status, updatedAt: projects.updatedAt, clientName: clients.businessName, agId: clients.agId })
       .from(projects)
       .innerJoin(clients, eq(clients.id, projects.clientId))
       .where(and(eq(projects.organizationId, org), inArray(projects.status, statuses)))
@@ -139,17 +140,17 @@ export default async function Dashboard() {
               <Badge tone={needsYou.length ? "warning" : "success"}>{needsYou.length}</Badge>
             </div>
             <p className="mb-2 text-xs text-muted">Oldest first.</p>
-            <ProjectList items={needsYou} label={(s) => NEEDS_YOU[s] ?? ""} empty="Nothing needs you right now." icon={<AlertTriangle size={15} />} />
+            <ProjectList pid={u.organizationPid} items={needsYou} label={(s) => NEEDS_YOU[s] ?? ""} empty="Nothing needs you right now." icon={<AlertTriangle size={15} />} />
           </Card>
 
           <div className="grid gap-6 md:grid-cols-2">
             <Card className="p-5">
               <h2 className="mb-2 font-semibold">Waiting on clients</h2>
-              <ProjectList items={waitingClient} label={(s) => WAITING_CLIENT[s] ?? ""} empty="No client has anything to do." icon={<UserRound size={15} />} />
+              <ProjectList pid={u.organizationPid} items={waitingClient} label={(s) => WAITING_CLIENT[s] ?? ""} empty="No client has anything to do." icon={<UserRound size={15} />} />
             </Card>
             <Card className="p-5">
               <h2 className="mb-2 font-semibold">Being worked on</h2>
-              <ProjectList items={working} label={() => "AI / WordPress working"} empty="Nothing running." icon={<Loader2 size={15} />} />
+              <ProjectList pid={u.organizationPid} items={working} label={() => "AI / WordPress working"} empty="Nothing running." icon={<Loader2 size={15} />} />
             </Card>
           </div>
         </div>

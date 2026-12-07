@@ -58,7 +58,9 @@ export default async function PortalHome() {
                 <Link href={`/portal/projects/${p.id}`} className="font-semibold hover:text-primary hover:underline">
                   {p.name}
                 </Link>
-                <div className="text-xs text-muted">{getIndustry(p.industry)?.label ?? "Industry not chosen yet"}</div>
+                <div className="text-xs text-muted">
+                  <span className="font-mono">{p.orderId}</span> · {getIndustry(p.industry)?.label ?? "Industry not chosen yet"}
+                </div>
               </div>
               <StatusBadge status={p.status} />
             </div>
@@ -82,18 +84,26 @@ export default async function PortalHome() {
           </Card>
         ))}
 
+        {/* One website per client: the form to start one shows only before the first. A second website is a separate order. */}
+        {rows.length === 0 ? (
         <Card className="border-dashed p-5">
-          <form action={createProject} className="flex h-full flex-col gap-3">
-            <div className="flex items-center gap-2 font-semibold">
-              <Plus size={18} /> Start a new website
-            </div>
-            <p className="text-sm text-muted">Give it a name — usually your business name.</p>
-            <Input name="name" placeholder="e.g. Bright Smile Dental" required minLength={2} maxLength={80} />
-            <Button type="submit" className="mt-auto">
-              Start content form
-            </Button>
-          </form>
-        </Card>
+            <form action={createProject} className="flex h-full flex-col gap-3">
+              <div className="flex items-center gap-2 font-semibold">
+                <Plus size={18} /> Start a new website
+              </div>
+              <p className="text-sm text-muted">Give it a name — usually your business name.</p>
+              <Input name="name" placeholder="e.g. Bright Smile Dental" required minLength={2} maxLength={80} />
+              <Button type="submit" className="mt-auto">
+                Start content form
+              </Button>
+            </form>
+          </Card>
+        ) : (
+          <Card className="border-dashed p-5 text-sm text-muted">
+            <div className="font-semibold text-foreground">Need another website?</div>
+            <p className="mt-1">Each website is a separate order. Contact us and we&apos;ll set it up for you.</p>
+          </Card>
+        )}
       </div>
     </>
   );

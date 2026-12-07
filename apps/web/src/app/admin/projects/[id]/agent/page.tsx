@@ -1,10 +1,9 @@
-import Link from "next/link";
-import { notFound } from "next/navigation";
-import { ChevronLeft } from "lucide-react";
+import { Breadcrumbs } from "@/components/breadcrumbs";
 import { agentActions, agentSessions, and, db, desc, eq, inArray, siteEnvironments, sites, user } from "@acfb/db";
 import { isAdmin, type ProjectStatus } from "@acfb/shared";
 import { PageHeader, StatusBadge } from "@/components/ui";
-import { getAccessibleProject, requireStaff } from "@/lib/session";
+import { requireStaff } from "@/lib/session";
+import { loadWebsite } from "@/lib/website";
 import { AgentChat, type ChatStage, type SessionView } from "./workspace";
 
 export const metadata = { title: "Edit with AI" };
@@ -13,11 +12,10 @@ const DESIGN: ProjectStatus[] = ["design_internal_review", "design_revision", "d
 const SITE: ProjectStatus[] = ["qa", "qa_failed", "ready_for_launch", "live"];
 
 /** AI chat for a project: design stage (new design versions) or built site (staging edits). */
-export default async function AgentPage({ params }: PageProps<"/admin/projects/[id]/agent">) {
+export default async function AgentPage({ params, searchParams }: PageProps<"/admin/projects/[id]/agent">) {
   const u = await requireStaff();
   const { id } = await params;
-  const p = await getAccessibleProject(u, id);
-  if (!p) notFound();
+  const { p, trail } = await loadWebsite(u, id, await searchParams, "agent");
 
   const stage: ChatStage = DESIGN.includes(p.status) ? "design" : SITE.includes(p.status) ? "site" : "none";
   const rows = await db
@@ -63,9 +61,7 @@ export default async function AgentPage({ params }: PageProps<"/admin/projects/[
 
   return (
     <>
-      <Link href={`/admin/projects/${p.id}`} className="mb-4 inline-flex items-center gap-1 text-sm text-muted hover:text-foreground">
-        <ChevronLeft size={14} /> {p.name}
-      </Link>
+      <Breadcrumbs items={trail("Edit with AI")} />
       <PageHeader
         title="Edit with AI"
         subtitle={

@@ -17,6 +17,21 @@ const nextConfig: NextConfig = {
       },
     },
   },
+  // A client's page — its one website — lives at /admin/partners/{PID}/{AG-ID}[/qa|/content|/agent]
+  // (src/lib/ids.ts) and is served by the /admin/projects/[id] pages; the PID travels along.
+  async rewrites() {
+    return {
+      beforeFiles: [
+        { source: "/admin/partners/:pid/:ag(AG-[A-Za-z0-9]{10})", destination: "/admin/projects/:ag?_p=:pid" },
+        { source: "/admin/partners/:pid/:ag(AG-[A-Za-z0-9]{10})/:rest*", destination: "/admin/projects/:ag/:rest*?_p=:pid" },
+      ],
+      afterFiles: [],
+      fallback: [],
+    };
+  },
+  async redirects() {
+    return [{ source: "/admin/platform/:path*", destination: "/admin/partners", permanent: false }];
+  },
   experimental: {
     serverActions: { bodySizeLimit: "2mb" },
   },

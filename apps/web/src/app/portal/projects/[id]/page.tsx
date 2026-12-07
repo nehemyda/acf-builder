@@ -1,6 +1,7 @@
-import Link from "next/link";
+import { Breadcrumbs } from "@/components/breadcrumbs";
+import { CopyId } from "@/components/copy-id";
 import { notFound } from "next/navigation";
-import { ChevronLeft, Clock } from "lucide-react";
+import { Clock } from "lucide-react";
 import type { Answers } from "@acfb/industries";
 import { STATUS_LABELS } from "@acfb/shared";
 import { AnswersView } from "@/components/cc-form/answers-view";
@@ -32,10 +33,17 @@ export default async function PortalProject({ params }: PageProps<"/portal/proje
 
   return (
     <>
-      <Link href="/portal" className="mb-4 inline-flex items-center gap-1 text-sm text-muted hover:text-foreground">
-        <ChevronLeft size={14} /> My websites
-      </Link>
-      <PageHeader title={p.name} subtitle={editable ? "Website content form — your answers save automatically." : `Status: ${STATUS_LABELS[p.status]}`} actions={<StatusBadge status={p.status} />} />
+      <Breadcrumbs items={[{ label: "My websites", href: "/portal" }, { label: p.name }]} />
+      <PageHeader
+        title={p.name}
+        subtitle={
+          <span className="flex flex-wrap items-center gap-2">
+            <CopyId id={p.orderId} label="Order ID" />
+            <span>{editable ? "Website content form — your answers save automatically." : `Status: ${STATUS_LABELS[p.status]}`}</span>
+          </span>
+        }
+        actions={<StatusBadge status={p.status} />}
+      />
       <Card className="mb-6 p-4">
         <ClientSteps status={p.status} />
       </Card>

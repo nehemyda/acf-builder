@@ -15,6 +15,8 @@ export function describeAudit(action: string, after: unknown, meta: unknown): st
     const label = (meta as { label?: string })?.label;
     return `${label ?? "Status changed"} → ${to ? STATUS_LABELS[to] : "?"}`;
   }
+  if (action === "client.customer_id_changed") return `Customer ID set to ${(after as { customerId?: string | null })?.customerId ?? "none"}`;
+  if (action === "partner.pid_changed") return `Partner ID changed to ${(after as { pid?: string })?.pid ?? "?"}`;
   if (action === "asset.uploaded") return `Uploaded ${(after as { fileName?: string })?.fileName ?? "a file"}`;
   if (action === "design.generated" || action === "design.revised") {
     const a = after as { version?: number; source?: string };

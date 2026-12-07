@@ -1,7 +1,6 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
-import { ChevronLeft, Pencil } from "lucide-react";
-import { clients, db, eq } from "@acfb/db";
+import { Breadcrumbs } from "@/components/breadcrumbs";
+import { Pencil } from "lucide-react";
 import { buildFormTemplate, computeCompleteness, getIndustry, type Answers } from "@acfb/industries";
 import { isAdmin, type ProjectStatus } from "@acfb/shared";
 import { AnswersView } from "@/components/cc-form/answers-view";
@@ -16,7 +15,10 @@ import { isDesignSpeed } from "@acfb/db/settings";
 import { agencySettings } from "@acfb/db/settings";
 import { Card, PageHeader, ProgressBar, StatusBadge } from "@/components/ui";
 import { getDraft, getLatestSubmission } from "@/lib/forms";
-import { getAccessibleProject, requireStaff } from "@/lib/session";
+import { ClientCard } from "@/components/client-card";
+import { CopyId } from "@/components/copy-id";
+import { requireStaff } from "@/lib/session";
+import { loadWebsite } from "@/lib/website";
 import { ProjectActions, ReviewWorkspace } from "./review";
 import { ApplyContentChanges } from "@/components/apply-content";
 import { pendingContentChanges, SITE_STAGE } from "@/lib/content-changes";
@@ -24,13 +26,11 @@ import { pendingContentChanges, SITE_STAGE } from "@/lib/content-changes";
 /** Past the design approval: the client-approval switch no longer does anything, so it's hidden. */
 const SITE_BUILT: ProjectStatus[] = ["provisioning", "building", "build_failed", "qa", "qa_failed", "ready_for_launch", "launching", "live"];
 
-export default async function AdminProject({ params }: PageProps<"/admin/projects/[id]">) {
+export default async function AdminProject({ params, searchParams }: PageProps<"/admin/projects/[id]">) {
   const u = await requireStaff();
   const { id } = await params;
-  const p = await getAccessibleProject(u, id);
-  if (!p) notFound();
+  const { p, client, trail, path } = await loadWebsite(u, id, await searchParams);
 
-  const client = await db.query.clients.findFirst({ where: eq(clients.id, p.clientId) });
   const sub = await getLatestSubmission(p.id);
   const draft = await getDraft(p.id);
   // Show the submitted version when there is one; otherwise the client's live draft.
@@ -55,14 +55,13 @@ export default async function AdminProject({ params }: PageProps<"/admin/project
 
   return (
     <>
-      <Link href="/admin/pipeline" className="mb-4 inline-flex items-center gap-1 text-sm text-muted hover:text-foreground">
-        <ChevronLeft size={14} /> Pipeline
-      </Link>
+      <Breadcrumbs items={trail()} />
       <PageHeader
         title={p.name}
         subtitle={
           <>
-            {client?.businessName} · {getIndustry(p.industry)?.label ?? "No industry yet"}
+            {client.businessName} <span className="font-mono text-xs">({client.agId})</span> · <CopyId id={p.orderId} label="Order" /> ·{" "}
+            {getIndustry(p.industry)?.label ?? "No industry yet"}
             {sub && <> · Submission v{sub.version}</>}
           </>
         }
@@ -84,7 +83,7 @@ export default async function AdminProject({ params }: PageProps<"/admin/project
               {sub && !["draft", "changes_requested"].includes(p.status) && (
                 <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3 text-sm">
                   <span className="text-muted">Client content (submission v{sub.version}). Fix typos, add details or swap photos any time.</span>
-                  <Link href={`/admin/projects/${p.id}/content`} className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 font-medium text-white hover:bg-primary/90">
+                  <Link href={path("content")} className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 font-medium text-white hover:bg-primary/90">
                     <Pencil size={14} /> Edit content
                   </Link>
                 </div>
@@ -96,7 +95,7 @@ export default async function AdminProject({ params }: PageProps<"/admin/project
 
         {/* Sticky side panel scrolls on its own, so lower cards (usage, history) stay reachable beside a long form. */}
         <div className="space-y-4 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:self-start lg:overflow-y-auto lg:pb-2">
-
+          <ClientCard client={client} orderId={p.orderId} canEdit={isAdmin(u.role)} />
           <ProjectActions projectId={p.id} status={p.status} role={u.role} />
           {!SITE_BUILT.includes(p.status) && (
             <>

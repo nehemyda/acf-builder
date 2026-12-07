@@ -9,6 +9,7 @@ import { Pager } from "@/components/pager";
 import { PipelineViewToggle } from "@/components/pipeline-view-toggle";
 import { parsePage, withParams } from "@/lib/paging";
 import { VIEW_COOKIE } from "@/lib/pipeline-view";
+import { clientPath } from "@/lib/ids";
 import { requireStaff } from "@/lib/session";
 import { cn, timeAgo } from "@/lib/utils";
 
@@ -25,11 +26,11 @@ const STAGE_ORDER = sql.raw(
   `case "projects"."status" ${PIPELINE_COLUMNS.flatMap((c, i) => c.statuses.map((s) => `when '${s}' then ${i}`)).join(" ")} else 99 end`,
 );
 
-type Row = { p: typeof projects.$inferSelect; clientName: string; completeness: number | null };
+type Row = { p: typeof projects.$inferSelect; clientName: string; agId: string; completeness: number | null };
 
 function baseQuery() {
   return db
-    .select({ p: projects, clientName: clients.businessName, completeness: formSubmissions.completeness })
+    .select({ p: projects, clientName: clients.businessName, agId: clients.agId, completeness: formSubmissions.completeness })
     .from(projects)
     .innerJoin(clients, eq(clients.id, projects.clientId))
     .leftJoin(formSubmissions, and(eq(formSubmissions.projectId, projects.id), eq(formSubmissions.isDraft, true)));
@@ -45,6 +46,9 @@ function searchWhere(q: string) {
   return or(
     sql`${projects.name} ilike ${like}`,
     sql`${clients.businessName} ilike ${like}`,
+    sql`${clients.agId} ilike ${like}`,
+    sql`${clients.customerId} ilike ${like}`,
+    sql`${projects.orderId} ilike ${like}`,
     industries.length ? inArray(projects.industry, industries) : undefined,
     statuses.length ? inArray(projects.status, statuses) : undefined,
   );
@@ -75,6 +79,7 @@ export default async function Pipeline({ searchParams }: PageProps<"/admin/pipel
       {view === "list" ? (
         <ListView
           org={u.organizationId}
+          pid={u.organizationPid}
           total={total}
           inColumn={inColumn}
           q={one("q") ?? ""}
@@ -84,13 +89,13 @@ export default async function Pipeline({ searchParams }: PageProps<"/admin/pipel
           sp={sp}
         />
       ) : (
-        <BoardView org={u.organizationId} inColumn={inColumn} more={one("more")} />
+        <BoardView org={u.organizationId} pid={u.organizationPid} inColumn={inColumn} more={one("more")} />
       )}
     </>
   );
 }
 
-async function BoardView({ org, inColumn, more }: { org: string; inColumn: (key: string) => number; more?: string }) {
+async function BoardView({ org, pid, inColumn, more }: { org: string; pid: string; inColumn: (key: string) => number; more?: string }) {
   const columns = await Promise.all(
     PIPELINE_COLUMNS.map(async (col) => ({
       col,
@@ -112,8 +117,8 @@ async function BoardView({ org, inColumn, more }: { org: string; inColumn: (key:
                 <span className="rounded-full border border-border bg-surface px-2 py-0.5 text-xs text-muted">{n}</span>
               </div>
               <div className="min-h-32 space-y-3 rounded-xl bg-border/40 p-2">
-                {items.map(({ p, clientName, completeness }) => (
-                  <Link key={p.id} href={`/admin/projects/${p.id}`} className="block">
+                {items.map(({ p, clientName, agId, completeness }) => (
+                  <Link key={p.id} href={clientPath(pid, agId)} className="block">
                     <Card className="space-y-3 p-3 transition-shadow hover:shadow-md">
                       <div>
                         <div className="text-sm font-semibold leading-snug">{p.name}</div>
@@ -153,6 +158,7 @@ async function BoardView({ org, inColumn, more }: { org: string; inColumn: (key:
 
 async function ListView({
   org,
+  pid,
   total,
   inColumn,
   q,
@@ -162,6 +168,7 @@ async function ListView({
   sp,
 }: {
   org: string;
+  pid: string;
   total: number;
   inColumn: (key: string) => number;
   q: string;
@@ -206,7 +213,7 @@ async function ListView({
           <input
             name="q"
             defaultValue={q}
-            placeholder="Search projects, clients…"
+            placeholder="Search website, client, order ID, AG-ID…"
             className="h-9 w-64 rounded-lg border border-border bg-surface pl-8 pr-3 text-sm outline-none focus:border-primary"
           />
         </form>
@@ -230,28 +237,35 @@ async function ListView({
         <table className="w-full min-w-[860px] text-left text-sm">
           <thead className="border-b border-border bg-background text-xs text-muted">
             <tr>
-              <SortTh k="name" href={href} sort={sort} dir={dir}>Project</SortTh>
-              <SortTh k="client" href={href} sort={sort} dir={dir}>Client</SortTh>
+              <SortTh k="name" href={href} sort={sort} dir={dir}>Website (order)</SortTh>
+              <SortTh k="client" href={href} sort={sort} dir={dir}>Client (AG-ID)</SortTh>
               <SortTh k="stage" href={href} sort={sort} dir={dir}>Stage</SortTh>
               <th className="px-3 py-2 font-medium">Status</th>
-              <th className="px-3 py-2 font-medium">Website</th>
+              <th className="px-3 py-2 font-medium">Link</th>
               <SortTh k="updated" href={href} sort={sort} dir={dir} className="text-right">
                 Updated
               </SortTh>
             </tr>
           </thead>
           <tbody>
-            {rows.map(({ p, clientName, completeness }) => {
+            {rows.map(({ p, clientName, agId, completeness }) => {
               const site = siteOf(p.id);
               return (
                 <tr key={p.id} className="border-b border-border last:border-0 hover:bg-background">
                   <td className="px-3 py-2.5">
-                    <Link href={`/admin/projects/${p.id}`} className="font-medium hover:text-primary hover:underline">
+                    <Link href={clientPath(pid, agId)} className="font-medium hover:text-primary hover:underline">
                       {p.name}
                     </Link>
-                    <div className="text-xs text-muted">{getIndustry(p.industry)?.label ?? "No industry"}</div>
+                    <div className="text-xs text-muted">
+                      <span className="font-mono">{p.orderId}</span> · {getIndustry(p.industry)?.label ?? "No industry"}
+                    </div>
                   </td>
-                  <td className="px-3 py-2.5 text-muted">{clientName}</td>
+                  <td className="px-3 py-2.5 text-muted">
+                    <Link href={clientPath(pid, agId)} className="hover:text-primary hover:underline">
+                      {clientName}
+                    </Link>
+                    <div className="font-mono text-xs">{agId}</div>
+                  </td>
                   <td className="px-3 py-2.5 text-muted">{PIPELINE_COLUMNS[stageOf(p.status)]?.title ?? "—"}</td>
                   <td className="px-3 py-2.5">
                     <StatusBadge status={p.status} />

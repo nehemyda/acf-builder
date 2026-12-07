@@ -71,11 +71,11 @@ export async function guestProject(projectId: string) {
 }
 
 /** Agency for a public form link (null when it doesn't exist or its public form is turned off). */
-export async function intakeOrg(slug: string): Promise<{ id: string; name: string; slug: string } | null> {
-  if (!/^[a-z0-9-]{2,64}$/.test(slug)) return null;
+export async function intakeOrg(slug: string): Promise<{ id: string; name: string; slug: string; pid: string } | null> {
+  if (!/^[A-Za-z0-9-]{2,64}$/.test(slug)) return null; // slug or PID
   const id = (await withDbContext({}, () => db.execute<{ id: string | null }>(sql`select acfb_intake_org(${slug}) as id`))).rows[0]?.id;
   if (!id) return null;
-  const org = await withDbContext({ orgId: id }, () => db.query.organizations.findFirst({ columns: { id: true, name: true, slug: true }, where: (o, { eq: e }) => e(o.id, id) }));
+  const org = await withDbContext({ orgId: id }, () => db.query.organizations.findFirst({ columns: { id: true, name: true, slug: true, pid: true }, where: (o, { eq: e }) => e(o.id, id) }));
   return org ?? null;
 }
 

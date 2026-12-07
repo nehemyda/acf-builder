@@ -15,6 +15,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import { PROJECT_STATUSES, ROLES } from "@acfb/shared";
 import type { DesignSpec } from "@acfb/design-spec";
 
@@ -92,6 +93,8 @@ export const organizations = pgTable("organizations", {
   id: uuid("id").primaryKey().defaultRandom(),
   name: text("name").notNull(),
   slug: text("slug").notNull().unique(),
+  /** Partner ID (PID), e.g. "PRBS": shown to people, used in URLs and the public form link. Filled from the name by a trigger (migration 0021). */
+  pid: text("pid").notNull().unique().default(""),
   settings: jsonb("settings").$type<Record<string, unknown>>().notNull().default({}),
   ...timestamps,
 });
@@ -103,13 +106,17 @@ export const clients = pgTable(
     organizationId: uuid("organization_id")
       .notNull()
       .references(() => organizations.id),
+    /** Client ID (AG-ID), e.g. "AG-N4XKQL3VLL": shown to people and used in URLs. Unique across the platform (migration 0021). */
+    agId: text("ag_id").notNull().unique().default(sql`acfb_ag_id()`),
+    /** The partner's own reference for this business (their CRM / billing), optional. Unique within the partner. */
+    customerId: text("customer_id"),
     businessName: text("business_name").notNull(),
     contactName: text("contact_name"),
     contactEmail: text("contact_email"),
     contactPhone: text("contact_phone"),
     ...timestamps,
   },
-  (t) => [index("clients_org_idx").on(t.organizationId)],
+  (t) => [index("clients_org_idx").on(t.organizationId), uniqueIndex("clients_org_customer_uq").on(t.organizationId, t.customerId)],
 );
 
 export const memberships = pgTable(
@@ -143,6 +150,8 @@ export const projects = pgTable(
       .notNull()
       .references(() => clients.id),
     name: text("name").notNull(),
+    /** Order ID, e.g. "ORD-100042": made automatically for every website; shown to people and used in URLs (migration 0021). */
+    orderId: text("order_id").notNull().unique().default(sql`acfb_order_id()`),
     industry: text("industry"),
     /** Written ONLY by the Temporal ProjectWorkflow (see CLAUDE.md). */
     status: projectStatusEnum("status").notNull().default("draft"),
@@ -167,7 +176,8 @@ export const projects = pgTable(
     designSpeed: text("design_speed"),
     ...timestamps,
   },
-  (t) => [index("projects_org_status_idx").on(t.organizationId, t.status), index("projects_client_idx").on(t.clientId)],
+  // One website (order) per client: a second website for the same business is a new client + order (migration 0022).
+  (t) => [index("projects_org_status_idx").on(t.organizationId, t.status), uniqueIndex("projects_client_uq").on(t.clientId)],
 );
 
 export interface FieldReviewNote {

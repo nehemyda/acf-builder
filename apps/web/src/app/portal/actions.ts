@@ -13,6 +13,9 @@ import { EDITABLE_STATUSES, getDraft } from "@/lib/forms";
 export async function createProject(formData: FormData) {
   const u = await requireClient();
   const name = z.string().trim().min(2).max(80).parse(formData.get("name"));
+  // One website per client: a second website is a separate order (new client), set up by the agency.
+  const existing = await db.query.projects.findFirst({ columns: { id: true }, where: (t, { eq: e }) => e(t.clientId, u.clientId) });
+  if (existing) redirect(`/portal/projects/${existing.id}`);
 
   const [p] = await db
     .insert(projects)

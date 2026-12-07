@@ -1,9 +1,10 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
-import { AlertTriangle, CheckCircle2, ChevronLeft, XCircle } from "lucide-react";
+import { Breadcrumbs } from "@/components/breadcrumbs";
+import { AlertTriangle, CheckCircle2, XCircle } from "lucide-react";
 import { db, desc, eq, qaRuns, type QaCheck } from "@acfb/db";
 import { Badge, Card, PageHeader, StatusBadge } from "@/components/ui";
-import { getAccessibleProject, requireStaff } from "@/lib/session";
+import { requireStaff } from "@/lib/session";
+import { loadWebsite } from "@/lib/website";
 import { timeAgo } from "@/lib/utils";
 import { QaActions } from "./qa-actions";
 
@@ -31,17 +32,14 @@ export default async function QaPage({ params, searchParams }: PageProps<"/admin
   const u = await requireStaff();
   const { id } = await params;
   const sp = await searchParams;
-  const p = await getAccessibleProject(u, id);
-  if (!p) notFound();
+  const { p, trail, path } = await loadWebsite(u, id, sp, "qa");
   const runs = await db.select().from(qaRuns).where(eq(qaRuns.projectId, p.id)).orderBy(desc(qaRuns.createdAt)).limit(10);
   const run = (typeof sp.run === "string" && runs.find((r) => r.id === sp.run)) || runs[0];
   const file = (key?: string) => (key ? `/api/projects/${p.id}/files?key=${encodeURIComponent(key)}` : undefined);
 
   return (
     <>
-      <Link href={`/admin/projects/${p.id}`} className="mb-4 inline-flex items-center gap-1 text-sm text-muted hover:text-foreground">
-        <ChevronLeft size={14} /> {p.name}
-      </Link>
+      <Breadcrumbs items={trail("QA report")} />
       <PageHeader title="QA report" subtitle={run ? `Run ${timeAgo(run.createdAt)} · ${run.status}` : "No QA run yet"} actions={<StatusBadge status={p.status} />} />
 
       <div className="grid gap-6 lg:grid-cols-[1fr_300px]">
@@ -135,7 +133,7 @@ export default async function QaPage({ params, searchParams }: PageProps<"/admin
               <ul className="space-y-1 text-sm">
                 {runs.map((r) => (
                   <li key={r.id}>
-                    <Link href={`/admin/projects/${p.id}/qa?run=${r.id}`} className={r.id === run?.id ? "font-medium text-primary" : "text-muted hover:text-foreground"}>
+                    <Link href={`${path("qa")}?run=${r.id}`} className={r.id === run?.id ? "font-medium text-primary" : "text-muted hover:text-foreground"}>
                       {timeAgo(r.createdAt)} — {r.status}
                       {r.summary ? ` (${r.summary.fail} failed, ${r.summary.warning} warnings)` : ""}
                     </Link>

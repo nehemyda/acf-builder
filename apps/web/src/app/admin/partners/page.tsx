@@ -1,12 +1,14 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { redirect } from "next/navigation";
 import { db, sql } from "@acfb/db";
 import { estimateCost } from "@acfb/db/usage";
-import { Badge, Card, PageHeader } from "@/components/ui";
+import { CopyId } from "@/components/copy-id";
+import { Badge, buttonClass, Card, PageHeader } from "@/components/ui";
+import { partnerPath } from "@/lib/ids";
 import { requireStaff } from "@/lib/session";
 import { timeAgo } from "@/lib/utils";
 
-export const metadata = { title: "Platform" };
+export const metadata = { title: "Partners" };
 export const dynamic = "force-dynamic";
 
 const OPS_BUDGET = Number(process.env.OPS_BUDGET_USD_DAY ?? 2);
@@ -15,6 +17,7 @@ interface AgencyRow {
   organization_id: string;
   name: string;
   slug: string;
+  pid: string;
   created_at: string;
   projects: number;
   active: number;
@@ -55,11 +58,13 @@ function Stat({ label, value, hint }: { label: string; value: string; hint?: str
 
 const usd = (n: number) => `$${n.toFixed(2)}`;
 
-export default async function PlatformPage() {
+/** Every partner (reseller / white-label agency) on the platform — super admin only. */
+export default async function PartnersPage() {
   const u = await requireStaff();
-  if (u.role !== "super_admin") notFound();
+  // Partner staff see their own clients.
+  if (u.role !== "super_admin") redirect(partnerPath(u.organizationPid));
 
-  const since30 = new Date(Date.now() - 30 * 86_400_000);
+  const since30 = daysAgo(30);
   const today = new Date(new Date().toISOString().slice(0, 10) + "T00:00:00Z");
   const [rows, todayRows] = await Promise.all([overview(since30), overview(today)]);
   const sum = (k: keyof AgencyRow) => rows.reduce((s, r) => s + Number(r[k]), 0);
@@ -70,12 +75,12 @@ export default async function PlatformPage() {
   return (
     <>
       <PageHeader
-        title="Platform"
-        subtitle="Every agency on this platform, last 30 days. Click an agency to see its clients (read-only)."
+        title="Partners"
+        subtitle="Every partner on the platform, last 30 days. Open a partner to see its clients and their websites."
       />
 
       <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-6">
-        <Stat label="Agencies" value={String(rows.length)} />
+        <Stat label="Partners" value={String(rows.length)} />
         <Stat label="Clients" value={String(sum("clients"))} />
         <Stat label="Active projects" value={String(sum("active"))} hint={`${sum("projects")} in total`} />
         <Stat label="Sites live" value={String(sum("live"))} hint={`${built} built in 30 days`} />
@@ -87,7 +92,8 @@ export default async function PlatformPage() {
         <table className="w-full min-w-[900px] text-sm">
           <thead className="border-b border-border bg-background text-left text-xs text-muted">
             <tr>
-              <th className="px-4 py-2 font-medium">Agency</th>
+              <th className="px-4 py-2 font-medium">PID</th>
+              <th className="px-4 py-2 font-medium">Partner</th>
               <th className="px-4 py-2 text-right font-medium">Clients</th>
               <th className="px-4 py-2 text-right font-medium">Active</th>
               <th className="px-4 py-2 text-right font-medium">Live</th>
@@ -95,17 +101,21 @@ export default async function PlatformPage() {
               <th className="px-4 py-2 text-right font-medium">Failed now</th>
               <th className="px-4 py-2 text-right font-medium">Open incidents</th>
               <th className="px-4 py-2 text-right font-medium">AI cost (30d)</th>
+              <th className="px-4 py-2" />
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
             {rows.map((r) => (
               <tr key={r.organization_id} className="hover:bg-background">
+                <td className="whitespace-nowrap px-4 py-3">
+                  <CopyId id={r.pid} />
+                </td>
                 <td className="px-4 py-3">
-                  <Link href={`/admin/platform/${r.organization_id}`} className="font-medium hover:text-primary hover:underline">
+                  <Link href={partnerPath(r.pid)} className="font-medium hover:text-primary hover:underline">
                     {r.name}
                   </Link>
                   <div className="text-xs text-muted">
-                    {r.slug} · joined {timeAgo(new Date(r.created_at))}
+                    joined {timeAgo(new Date(r.created_at))}
                     {r.organization_id === u.organizationId && (
                       <>
                         {" "}
@@ -124,12 +134,17 @@ export default async function PlatformPage() {
                   <div className="font-semibold tabular-nums">{usd(r.designCost + r.opsCost)}</div>
                   {r.opsCost > 0 && <div className="text-xs text-muted">ops {usd(r.opsCost)}</div>}
                 </td>
+                <td className="px-4 py-3 text-right">
+                  <Link href={partnerPath(r.pid)} className={buttonClass("secondary", "sm")}>
+                    View clients
+                  </Link>
+                </td>
               </tr>
             ))}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={8} className="px-4 py-8 text-center text-muted">
-                  No agencies yet.
+                <td colSpan={10} className="px-4 py-8 text-center text-muted">
+                  No partners yet.
                 </td>
               </tr>
             )}
@@ -137,8 +152,13 @@ export default async function PlatformPage() {
         </table>
       </Card>
       <p className="mt-3 text-xs text-muted">
-        AI cost is an estimate from recorded tokens (designs on Pro, ops agent on Flash). Adding and suspending agencies comes next.
+        AI cost is an estimate from recorded tokens (designs on Pro, ops agent on Flash). Adding and suspending partners comes next.
       </p>
     </>
   );
+}
+
+/** Server-rendered, per request: the clock is read once here, not inside the component body. */
+function daysAgo(n: number) {
+  return new Date(Date.now() - n * 86_400_000);
 }
