@@ -5,6 +5,8 @@ import { db, memberships, notifications, projects, sql, user, writeAudit, and, e
 import { findTransition, type ProjectStatus, type Role, type TransitionRequest } from "@acfb/shared";
 
 export { createDesignVersion, fillDesignPhotos, screenshotDesign, selfReviewDesign } from "./design-activities";
+export { triageIncident, dailyDigest } from "./ops/activities";
+import { maybeStartOpsTriage } from "./ops/start";
 
 const APP_URL = process.env.APP_URL ?? "http://localhost:3000";
 
@@ -45,6 +47,7 @@ export async function applyTransition(input: { projectId: string; from: ProjectS
     if (!designId) throw ApplicationFailure.nonRetryable("Approve & build needs the design version to lock.", "InvalidTransition");
   }
 
+  let auditId = "";
   const project = await db.transaction(async (tx) => {
     const updated = await tx
       .update(projects)
@@ -60,7 +63,7 @@ export async function applyTransition(input: { projectId: string; from: ProjectS
       .returning();
     const p = updated[0];
     if (!p) return null; // already applied by an earlier attempt
-    await writeAudit(tx, {
+    auditId = await writeAudit(tx, {
       organizationId: p.organizationId,
       actorType: req.actorType,
       actorId: req.actorId,
@@ -75,6 +78,8 @@ export async function applyTransition(input: { projectId: string; from: ProjectS
   });
 
   if (project) await notifyForTransition(project, from, req, label);
+  // Ops agent (docs/09): explain failures and starter fallbacks. Fire-and-forget, never blocks the project.
+  if (project) await maybeStartOpsTriage(project, from, req, auditId);
 }
 
 type ProjectRow = typeof projects.$inferSelect;

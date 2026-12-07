@@ -555,3 +555,22 @@ export async function publishSiteWorkflow({ projectId, actorId }: { projectId: s
     return { ok: false, error: `${error} (live was restored to its previous version)` };
   }
 }
+
+/* ---------------- Ops agent (docs/09) ---------------- */
+
+// Best effort: a failed explanation must never affect a project. One retry for DB/Gemini blips.
+const ops = wf.proxyActivities<typeof activities>({
+  startToCloseTimeout: "5 minutes",
+  heartbeatTimeout: "40 seconds",
+  retry: { maximumAttempts: 2, initialInterval: "10 seconds" },
+});
+
+/** Explains one failure / starter fallback (started by applyTransition, never by ProjectWorkflow). */
+export async function opsTriageWorkflow(input: Parameters<typeof activities.triageIncident>[0]): Promise<void> {
+  await ops.triageIncident(input);
+}
+
+/** Daily digest for every agency (Temporal schedule "ops-daily-digest"). */
+export async function opsDigestWorkflow(input: { day?: string } = {}): Promise<void> {
+  await ops.dailyDigest(input);
+}

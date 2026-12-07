@@ -3,6 +3,7 @@ import { Context } from "@temporalio/activity";
 import { NativeConnection, Worker } from "@temporalio/worker";
 import { TASK_QUEUE } from "@acfb/shared";
 import * as activities from "./activities";
+import { ensureOpsSchedule } from "./ops/start";
 
 /**
  * Every activity heartbeats every 10s while it runs. Workflows set a
@@ -41,4 +42,5 @@ const worker = await Worker.create({
 });
 
 console.log(`✔ worker listening on task queue "${TASK_QUEUE}"`);
+void ensureOpsSchedule();
 await worker.run();

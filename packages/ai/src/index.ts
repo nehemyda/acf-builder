@@ -21,3 +21,4 @@ export { blueprint, knowledge, knowledgeVersion } from "./engine/knowledge";
 export { critiqueSection, factSheet, judgePair, passes, weakest, DIMENSIONS, type Critique, type CheckResult, type SectionShots } from "./engine/critic";
 export { reviseComposed } from "./engine/revise";
 export { Session } from "./gemini";
+export { explainIncident, summarizeDigest, OpsExplanationSchema, DigestSummarySchema, type OpsExplanationAi, type DigestSummary } from "./ops";

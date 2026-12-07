@@ -4,6 +4,7 @@
  */
 import {
   boolean,
+  date,
   index,
   integer,
   jsonb,
@@ -696,4 +697,77 @@ export const agentActions = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("agent_actions_session_idx").on(t.sessionId, t.seq)],
+);
+
+/* ---------------- Ops agent (docs/09) ---------------- */
+
+/** What the ops agent says about an incident (rule-based or AI). */
+export interface OpsExplanation {
+  /** One plain sentence: what went wrong. */
+  cause: string;
+  /** Part of the platform: "ai-generator" | "validator" | "section" | "qa-check" | "wordpress" | "infra" | "gemini" | "content" | "unknown". */
+  component: string;
+  /** What to do now / what to fix so it doesn't happen again. */
+  fix: string;
+  /** Is pressing Retry likely to work as-is? */
+  retry: boolean;
+  severity: "low" | "medium" | "high";
+}
+
+/**
+ * One failure or weak result, explained (design_failed, build_failed, qa_failed, starter fallback).
+ * Written by the worker; Admins mark it resolved / ignored.
+ */
+export const opsIncidents = pgTable(
+  "ops_incidents",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    projectId: uuid("project_id").references(() => projects.id),
+    designId: uuid("design_id"),
+    /** What raised it (the status-change audit row id): one incident per failure, even if triage retries. */
+    triggerId: text("trigger_id").notNull(),
+    /** design | build | qa | fallback */
+    kind: text("kind").notNull(),
+    /** Groups the same problem across projects (e.g. "qa:color-contrast", "design:gemini-unavailable"). */
+    fingerprint: text("fingerprint").notNull(),
+    title: text("title").notNull(),
+    /** The small evidence pack the explanation is based on (no secrets). */
+    evidence: jsonb("evidence").$type<Record<string, unknown>>().notNull().default({}),
+    explanation: jsonb("explanation").$type<OpsExplanation>(),
+    /** rule = known cause (no AI) · ai = Gemini Flash · none = AI unavailable / over budget */
+    source: text("source").notNull().default("rule"),
+    /** open | resolved | ignored */
+    state: text("state").notNull().default("open"),
+    resolvedBy: text("resolved_by").references(() => user.id),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    aiUsage: jsonb("ai_usage").$type<AiUsage>(),
+    ...timestamps,
+  },
+  (t) => [
+    index("ops_incidents_org_created_idx").on(t.organizationId, t.createdAt),
+    index("ops_incidents_fingerprint_idx").on(t.fingerprint),
+    uniqueIndex("ops_incidents_trigger_uq").on(t.triggerId),
+  ],
+);
+
+/** Once-a-day summary per agency (numbers + a short AI summary). */
+export const opsDigests = pgTable(
+  "ops_digests",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    /** The day covered (agency-local midnight to midnight; UTC for now). */
+    day: date("day").notNull(),
+    stats: jsonb("stats").$type<Record<string, unknown>>().notNull(),
+    summary: jsonb("summary").$type<{ headline: string; points: string[]; fixes: string[] }>(),
+    source: text("source").notNull().default("rule"),
+    aiUsage: jsonb("ai_usage").$type<AiUsage>(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("ops_digests_org_day_uq").on(t.organizationId, t.day)],
 );
