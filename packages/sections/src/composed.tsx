@@ -3,7 +3,7 @@
  * Mirror: wordpress/starter-theme/inc/composed.php — same tree walk, same CC entries.
  * Only join entries from CC (composed-classes.ts); never invent class strings here.
  */
-import type { CSSProperties, ReactNode } from "react";
+import { Fragment, type CSSProperties, type ReactNode } from "react";
 import { ImageIcon, Star } from "lucide-react";
 import { childrenOf, isInsetPlace, isScrim, type ComposedNode, type Section } from "@acfb/design-spec";
 import { CC } from "./composed-classes";
@@ -64,10 +64,18 @@ function box(n: ComposedNode): string {
 }
 
 /** Heading text with `*phrase*` set as the accent voice (same split as acfb_emphasis() in composed.php). */
+/** Phone numbers never break across lines in big type ("(207)" / "555-0142"). Mirrors acfb_keep_phones. */
+const PHONE = /(\+?\(?\d[\d ().-]{6,}\d)/;
+function keepPhones(text: string, key: number | string = 0): ReactNode {
+  const parts = text.split(PHONE);
+  if (parts.length === 1) return text;
+  return parts.map((p, i) => (i % 2 ? <span key={`${key}-${i}`} className={CC.nowrap}>{p}</span> : p));
+}
+
 export function emphasis(text: string): ReactNode {
   const parts = text.split(/\*([^*]+)\*/);
-  if (parts.length === 1) return text;
-  return parts.map((p, i) => (i % 2 ? <em key={i} className={CC.emphasis}>{p}</em> : p));
+  if (parts.length === 1) return keepPhones(text);
+  return parts.map((p, i) => (i % 2 ? <em key={i} className={CC.emphasis}>{keepPhones(p, i)}</em> : <Fragment key={i}>{keepPhones(p, i)}</Fragment>));
 }
 
 function typo(n: ComposedNode, defaults: { size: keyof typeof CC.size; font: "display" | "body"; tone?: keyof typeof CC.tone }): string {

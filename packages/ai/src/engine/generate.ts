@@ -16,6 +16,7 @@ import {
   SECTION_VARIANTS,
   validateSpec,
   type ComposedFields,
+  type ComposedNode,
   type DesignSpec,
   type Direction,
   type PageSectionT,
@@ -539,7 +540,7 @@ Based on the above, plan the pages.`,
         : found;
     if (add) {
       const sections = [...p.sections];
-      sections.splice(Math.min(1, sections.length), 0, { ...add, id: `sec_${add.type}_coverage` } as PageSectionT);
+      sections.splice(Math.min(1, sections.length), 0, { ...add, id: `sec_${add.type}_cov_${i}` } as PageSectionT);
       pages[i] = { ...p, sections };
     }
     issues.push({
@@ -549,6 +550,25 @@ Based on the above, plan the pages.`,
     });
     step(`coverage: ${miss.length} ${h} missing on /${p.slug}${add ? " → added the full list" : ""}`);
   }
+
+  // Every page needs exactly one <h1>: only a hero renders it (classic hero, or a composed hero with a
+  // heading). If the planned hero failed or was never planned (QA: /contact had 0 <h1>), put the
+  // starter page's hero first (non-AI fallback).
+  for (let i = 0; i < pages.length; i++) {
+    const p = pages[i]!;
+    if (!p.sections.length) continue;
+    const hasHero = p.sections.some(
+      (s) => s.type === "hero" || (s.type === "composed" && s.fields.role === "hero" && s.fields.nodes.some((n) => n.type === "heading")),
+    );
+    if (hasHero) continue;
+    const hero = starterSectionFor(starter, p.slug, ["hero"]);
+    if (!hero) continue;
+    pages[i] = { ...p, sections: [{ ...hero, id: `sec_hero_fix_${i}` } as PageSectionT, ...p.sections] };
+    issues.push({ level: "warning", path: `pages.${p.slug}`, message: "Page had no hero (no <h1>); added the starter hero" });
+    step(`h1: /${p.slug} had no hero → starter hero added`);
+  }
+
+  for (const slug of tidyAccents(pages)) step(`accents: repeats / extras made plain on /${slug}`);
 
   // Craft guardrails: one xl band per page, the signature mask on ≤ 2 images per page.
   for (let i = 0; i < pages.length && !opts.reference; i++) {
@@ -567,6 +587,18 @@ Based on the above, plan the pages.`,
     },
     pages: pages.map((p) => (p.sections.length ? p : starter.pages.find((x) => x.slug === p.slug)!)),
   };
+  // Section ids must be unique across the site; one clash would otherwise throw away the whole design.
+  // (Copies, so the starter design used as the fallback below is left untouched.)
+  const seen = new Set<string>();
+  candidate.pages = candidate.pages.map((p) => ({
+    ...p,
+    sections: p.sections.map((s) => {
+      let id = s.id;
+      for (let n = 2; seen.has(id); n++) id = `${s.id.slice(0, 34)}_d${n}`;
+      seen.add(id);
+      return id === s.id ? s : ({ ...s, id } as PageSectionT);
+    }),
+  }));
   const res = validateSpec(JSON.parse(JSON.stringify(candidate)));
   if (!res.ok || !res.spec) {
     const safe = validateSpec({ ...starter, tokens });
@@ -580,7 +612,83 @@ Based on the above, plan the pages.`,
   return { spec: res.spec, issues: [...issues, ...res.issues], usage: ai.usage, direction };
 }
 
+/**
+ * Two-tone accents must not repeat across the site ("*Time to rest.*" on three headings reads lazy):
+ * keep the first, drop the repeated *phrase* from later headings (only when words remain); and at
+ * most 4 per page (Stillwater home had 7) — later ones become plain. Edits `pages` in place;
+ * returns the slugs it changed.
+ */
+export function tidyAccents(pages: DesignSpec["pages"]): string[] {
+  const norm = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const used = new Set<string>();
+  const touched: string[] = [];
+  for (let i = 0; i < pages.length; i++) {
+    const p = pages[i]!;
+    let changed = false;
+    let accents = 0;
+    const sections = p.sections.map((s) => {
+      if (s.type !== "composed") return s;
+      const nodes = s.fields.nodes.map((n) => {
+        if (n.type !== "heading" || !n.text?.includes("*")) return n;
+        let text = n.text;
+        for (const m of n.text.matchAll(/\*([^*]+)\*/g)) {
+          const k = norm(m[1]!);
+          if (!used.has(k)) {
+            used.add(k);
+            continue;
+          }
+          const rest = text.replace(m[0], "").replace(/\s{2,}/g, " ").trim();
+          if (rest.replace(/[^a-z0-9]/gi, "").length >= 3) text = rest;
+        }
+        if (text.includes("*") && ++accents > 4) text = text.replace(/\*([^*]+)\*/g, "$1");
+        if (text === n.text) return n;
+        changed = true;
+        return { ...n, text };
+      });
+      return { ...s, fields: { ...s.fields, nodes } } as PageSectionT;
+    });
+    if (changed) {
+      pages[i] = { ...p, sections };
+      touched.push(p.slug);
+    }
+  }
+  return touched;
+}
+
 /* ---------- 5. One composed section ---------- */
+
+/**
+ * Soft house-style checks (one retry, result kept either way).
+ * Card grids whose cards are built differently (one with a photo background, one with an image,
+ * one with an icon, one dark…) read as messy (Harbor & Pine practice areas). Returns problems for
+ * a grid of 3+ cards with more than two constructions or more than two surfaces.
+ */
+function softProblems(f: ComposedFields): string[] {
+  const kids = new Map<string, ComposedNode[]>();
+  for (const n of f.nodes) if (n.parent) (kids.get(n.parent) ?? kids.set(n.parent, []).get(n.parent)!).push(n);
+  const below = (id: string): ComposedNode[] => (kids.get(id) ?? []).flatMap((c) => [c, ...below(c.id)]);
+  const out: string[] = [];
+  for (const g of f.nodes) {
+    if (g.type !== "grid") continue;
+    const cards = (kids.get(g.id) ?? []).filter((c) => c.type === "stack" || c.type === "layer" || c.type === "row");
+    if (cards.length < 3) continue;
+    const sig = (c: ComposedNode) => [...new Set(below(c.id).map((n) => (n.type === "image" && n.place ? "bg-image" : n.type)))].sort().join(",");
+    const shapes = new Set(cards.map(sig));
+    const surfaces = new Set(cards.map((c) => c.surface ?? "none"));
+    if (shapes.size > 2 || surfaces.size > 2)
+      out.push(
+        `Grid ${g.id}: its ${cards.length} cards are built ${shapes.size} different ways on ${surfaces.size} surfaces. Repeated cards share ONE construction (same child types in the same order, same surface); at most the first card may be a featured variant.`,
+      );
+  }
+  // Display headlines over ~10 words run to 6–8 lines at hero size (Harbor & Pine v3 hero).
+  for (const n of f.nodes) {
+    if (n.type !== "heading" || !n.text) continue;
+    const big = n.size === "display-xl" || n.size === "display" || (!n.size && f.role === "hero");
+    const words = n.text.replace(/\*/g, "").trim().split(/\s+/).length;
+    if (big && words > 10) out.push(`Heading ${n.id} has ${words} words at display size — keep display headlines to 4–9 words (accent phrase included); move the rest to the lead text.`);
+  }
+  return out;
+}
 
 interface SectionJob {
   directionText: string;
@@ -636,6 +744,7 @@ ${exText}`
 
 ## Client facts (the only facts you may use)
 ${job.brief}
+Current year: ${new Date().getFullYear()}. "Years in business" = current year − founding year, exactly; if unsure, write "Since <founding year>" instead.
 
 Client photos you may use as "img" (id): ${job.photos.length ? job.photos.join("; ") : "none — use stock searches (3–6 concrete words)"}
 Site links: ${job.links.join(", ")}
@@ -643,10 +752,13 @@ Main action (the client's goal — use exactly this for the primary button, neve
 ${fix ? `\n## Your previous attempt had problems — fix them\n${fix.problems.map((p) => `- ${p}`).join("\n")}\nPrevious attempt: ${JSON.stringify(fix.previous).slice(0, 6000)}\n` : ""}
 Craft (14-craft): pad "lg" unless this is the page's one breathing moment; radius "mask" only on this page's feature image, other images "soft" or "none"; write full supporting copy (descriptions of 1–3 sentences per item, every fact named in "Content to use").
 Based on the above, design this one section as a flat node list (ids n1, n2…, parents before children).
-Real copy only: write finished, specific copy in the business's voice; missing facts → [[NEEDS CONTENT: …]].`;
+Real copy only: write finished, specific copy in the business's voice; missing facts → [[NEEDS CONTENT: …]].
+Every heading says something new about THIS section's topic: don't reuse the tagline, the hero headline or a stock phrase from the facts as a heading or *accent phrase* (other sections use those).`;
 
   let lastProblems: string[] = [];
   let lastWire: unknown = null;
+  // A valid section that only failed the soft card check: used if the retry fails outright.
+  let softFallback: { fields: ComposedFields; issues: { message: string }[] } | null = null;
   for (let attempt = 0; attempt < (fix ? 1 : 2); attempt++) {
     try {
       const text = `${attempt === 0 ? prompt : `${prompt}\n\n## Your previous attempt was invalid — fix these problems\n${lastProblems.map((p) => `- ${p}`).join("\n")}`}\n\n${OUTPUT_FORMAT}`;
@@ -655,6 +767,13 @@ Real copy only: write finished, specific copy in the business's voice; missing f
       lastWire = wire;
       const r = normalizeComposed(wire, ps.role, job.photoIds);
       if (r.ok && r.fields) {
+        // House style: repeated cards share one construction. Ask once for a fix; keep the result either way.
+        const soft = attempt === 0 && !fix && !job.reference ? softProblems(r.fields) : [];
+        if (soft.length) {
+          lastProblems = soft;
+          softFallback = { fields: r.fields, issues: r.issues };
+          continue;
+        }
         for (const i of r.issues) job.issues.push({ level: "warning", path: `pages.${job.page.slug}.${ps.role}`, message: i.message });
         return r.fields;
       }
@@ -664,6 +783,10 @@ Real copy only: write finished, specific copy in the business's voice; missing f
     }
   }
   void lastWire;
+  if (softFallback) {
+    for (const i of softFallback.issues) job.issues.push({ level: "warning", path: `pages.${job.page.slug}.${ps.role}`, message: i.message });
+    return softFallback.fields;
+  }
   job.issues.push({ level: "warning", path: `pages.${job.page.slug}.${ps.role}`, message: `Section attempts failed: ${lastProblems.join("; ").slice(0, 300)}` });
   return null;
 }

@@ -389,7 +389,8 @@ export const EXEMPLARS: Exemplar[] = [
 /** Picks the k most relevant exemplars for a section request (simple tag overlap + role match). */
 export function pickExemplars(role: string, hints: string[], k = 3, exclude: string[] = []): Exemplar[] {
   const h = new Set(hints.map((x) => x.toLowerCase()));
-  return EXEMPLARS.filter((e) => !exclude.includes(e.key))
+  // The clean house style wants repeated cards built one way; mixed-tile bentos teach the opposite.
+  return EXEMPLARS.filter((e) => !exclude.includes(e.key) && !(h.has("clean") && e.tags.includes("mixed-tiles")))
     .map((e) => ({ e, score: (e.role === role ? 5 : 0) + e.tags.filter((t) => h.has(t)).length }))
     .sort((a, b) => b.score - a.score)
     .slice(0, k)

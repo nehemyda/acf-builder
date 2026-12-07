@@ -72,7 +72,7 @@ export function Section({
 }
 
 export function Container({ children, className, narrow }: { children: ReactNode; className?: string; narrow?: boolean }) {
-  return <div className={cx("mx-auto w-full px-5 sm:px-8", narrow ? "max-w-3xl" : "max-w-6xl", className)}>{children}</div>;
+  return <div className={cx("mx-auto w-full px-5 sm:px-8", narrow ? "max-w-3xl" : "max-w-7xl", className)}>{children}</div>;
 }
 
 export function Eyebrow({ children, bg }: { children: ReactNode; bg: Bg }) {

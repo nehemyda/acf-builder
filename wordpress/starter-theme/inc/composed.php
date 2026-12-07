@@ -49,12 +49,20 @@ function acfb_composed_nodes(array $s): array {
 }
 
 /** Heading text with `*phrase*` set as the accent voice (same split as emphasis() in composed.tsx). Escapes everything. */
+/** Phone numbers never break across lines in big type. Mirrors keepPhones in composed.tsx. Returns escaped HTML. */
+function acfb_keep_phones(string $text): string {
+    $parts = preg_split('/(\+?\(?\d[\d ().-]{6,}\d)/', $text, -1, PREG_SPLIT_DELIM_CAPTURE);
+    $out = '';
+    foreach ($parts as $i => $p) $out .= $i % 2 ? '<span class="' . esc_attr(acfb_cc()['nowrap']) . '">' . acfb_e($p) . '</span>' : acfb_e($p);
+    return $out;
+}
+
 function acfb_emphasis(string $text): string {
     $parts = preg_split('/\*([^*]+)\*/', $text, -1, PREG_SPLIT_DELIM_CAPTURE);
-    if (count($parts) === 1) return acfb_e($text);
+    if (count($parts) === 1) return acfb_keep_phones($text);
     $cls = acfb_cc()['emphasis'];
     $out = '';
-    foreach ($parts as $i => $p) $out .= $i % 2 ? '<em class="' . esc_attr($cls) . '">' . acfb_e($p) . '</em>' : acfb_e($p);
+    foreach ($parts as $i => $p) $out .= $i % 2 ? '<em class="' . esc_attr($cls) . '">' . acfb_keep_phones($p) . '</em>' : acfb_keep_phones($p);
     return $out;
 }
 

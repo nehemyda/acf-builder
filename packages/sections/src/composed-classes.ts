@@ -73,6 +73,7 @@ export const CC = {
   },
   italic: "italic",
   /** `*closing phrase*` in a heading: the second voice of a two-tone headline, on its own line (accent face, italic, accent colour). */
+  nowrap: "whitespace-nowrap",
   emphasis: "block font-(family-name:--font-accent) font-normal italic text-(--s-accent)",
   /** Thin border for cards and panels (`outline: true`). */
   outline: "border border-(--s-line)",
@@ -241,7 +242,7 @@ export const CC = {
   /** Label variant "rule": a short hairline before the text. */
   labelRule: "inline-flex items-center gap-3 before:h-px before:w-8 before:shrink-0 before:bg-current before:opacity-60",
   button: {
-    base: "group inline-flex min-h-11 items-center justify-center gap-2 font-(family-name:--font-body) text-[0.9375rem] font-semibold transition-[transform,background-color,color,opacity] duration-200 ease-out active:scale-[0.97]",
+    base: "group inline-flex min-h-11 shrink-0 items-center justify-center gap-2 whitespace-nowrap font-(family-name:--font-body) text-[0.9375rem] font-semibold transition-[transform,background-color,color,opacity] duration-200 ease-out active:scale-[0.97]",
     primary: "rounded-(--btn-radius) bg-(--s-btn) px-6 py-3 text-(--s-on-btn) hover:opacity-90",
     secondary: "rounded-(--btn-radius) border border-(--s-line) px-6 py-3 text-(--s-fg) hover:border-current",
     link: "px-0 py-1.5 font-bold text-(--s-fg) underline decoration-(--s-line) decoration-1 underline-offset-[10px] hover:decoration-current",

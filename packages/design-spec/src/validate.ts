@@ -32,6 +32,23 @@ function fixContrast(fg: string, bg: string, min: number): string {
   return contrast(out, bg) >= min ? out : towardBlack ? "#111111" : "#ffffff";
 }
 
+/** `bg` with `fg` laid over it at `alpha` (sRGB approximation of the oklab mix, kept with a margin). */
+function tinted(fg: string, bg: string, alpha: number) {
+  const [f, b] = [rgb(fg), rgb(bg)];
+  return toHex([0, 1, 2].map((i) => f[i]! * alpha + b[i]! * (1 - alpha)) as [number, number, number]);
+}
+/** Strongest filled accent tint in the class map (shape.circle `/15`). */
+const OWN_TINT = 0.15;
+function readsOnOwnTint(fg: string, bg: string, min = 4.5) {
+  return contrast(fg, bg) >= min && contrast(fg, tinted(fg, bg, OWN_TINT)) >= min + 0.1;
+}
+/** Like fixContrast, but also readable over `bg` tinted with `fg` itself (decorative shapes behind labels). */
+function fixOnOwnTint(fg: string, bg: string, min = 4.5): string {
+  let c = fixContrast(fg, bg, min);
+  for (let i = 0; i < 8 && !readsOnOwnTint(c, bg, min); i++) c = fixContrast(c, tinted(c, bg, OWN_TINT), min + 0.1 + i * 0.1);
+  return c;
+}
+
 export interface SpecIssue {
   level: "error" | "warning";
   path: string;
@@ -65,6 +82,16 @@ export function fixTokenContrast(tokens: Tokens): { tokens: Tokens; fixes: SpecI
     }
     if (c[fg] !== before) fixes.push({ level: "warning", path: `tokens.colors.${fg}`, message: `Adjusted ${fg} ${before} → ${c[fg]} for contrast on ${bg}` });
   }
+  // Primary labels can also sit on a primary-tinted shape (circle at 15%) on light sections.
+  for (const bg of ["background", "surface"] as const) {
+    const before = c.primary;
+    if (readsOnOwnTint(before, c[bg])) continue;
+    c.primary = fixOnOwnTint(before, c[bg]);
+    fixes.push({ level: "warning", path: "tokens.colors.primary", message: `Adjusted primary ${before} → ${c.primary} for contrast on accent shapes` });
+    if (contrast(c.primaryContrast, c.primary) < 4.5) {
+      c.primaryContrast = contrast("#ffffff", c.primary) >= contrast("#111111", c.primary) ? "#ffffff" : "#111111";
+    }
+  }
   // "tint" panels are primary mixed 8% into the background (sections/tokens.ts --c-tint); with a very
   // dark primary they get dark enough to sink muted text (QA: 4.26:1). Approximate the oklab mix in
   // sRGB and keep a small margin.
@@ -93,7 +120,9 @@ export function fixTokenContrast(tokens: Tokens): { tokens: Tokens; fixes: SpecI
     c.onDark = contrast(on, c.dark) >= 4.5 ? on : fixContrast(on, c.dark, 4.5);
     if (before && c.onDark !== before) fixes.push({ level: "warning", path: "tokens.colors.onDark", message: `Adjusted onDark ${before} → ${c.onDark} for contrast on dark` });
     // A light button colour (e.g. yellow) usually IS the accent on dark panels.
-    c.accentOnDark = c.button && contrast(c.button, c.dark) >= 4.5 ? c.button : fixContrast(c.primary, c.dark, 4.5);
+    // Accent text also sits on accent-tinted shapes (circle = accent at 15%, sections composed-classes),
+    // so it must read on dark AND on dark + its own 15% tint (QA: 4.08:1 on a circle).
+    c.accentOnDark = c.button && readsOnOwnTint(c.button, c.dark) ? c.button : fixOnOwnTint(c.primary, c.dark);
   } else {
     delete c.accentOnDark;
   }

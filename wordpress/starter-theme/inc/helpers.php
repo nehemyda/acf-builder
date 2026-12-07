@@ -152,7 +152,7 @@ function acfb_section_open(string $id, string $type, string $bg, string $class =
 }
 
 function acfb_container_class(string $class = '', bool $narrow = false): string {
-    return acfb_cx('mx-auto w-full px-5 sm:px-8', $narrow ? 'max-w-3xl' : 'max-w-6xl', $class);
+    return acfb_cx('mx-auto w-full px-5 sm:px-8', $narrow ? 'max-w-3xl' : 'max-w-7xl', $class);
 }
 
 function acfb_eyebrow(?string $text, string $bg): void {
