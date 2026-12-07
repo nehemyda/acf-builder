@@ -36,6 +36,7 @@ import {
   type AiUsage,
   type DesignIssue,
 } from "@acfb/db";
+import { designSpeedFor } from "@acfb/db/settings";
 import { getObjectBytes, putObject } from "./storage";
 import { captureSite, importPhotos } from "./clone/capture";
 
@@ -353,10 +354,16 @@ export async function selfReviewDesign({ designId, loop }: { designId: string; l
   if (!aiConfigured()) return { changed: false, skipped: "Gemini not configured" };
   const d = await db.query.designs.findFirst({ where: eq(designs.id, designId) });
   if (!d?.spec || !d.screenshots) return { changed: false, skipped: "No screenshots" };
+  // Design speed (project, else agency default): "fast" skips the visual review entirely.
+  const { speed } = await designSpeedFor(d.projectId);
+  if (speed === "fast") {
+    await db.update(designs).set({ selfReview: { loops: 0, fixed: [], remaining: [], skipped: "fast" } }).where(eq(designs.id, designId));
+    return { changed: false, skipped: "Fast design speed" };
+  }
   // v2 designs: per-section visual critique with keep-best (design-critic.ts).
   if (d.spec.specVersion === "2.0") {
     const { critiqueDesignV2 } = await import("./design-critic");
-    return critiqueDesignV2({ designId, loop });
+    return critiqueDesignV2({ designId, loop, level: speed });
   }
   const sub = await db.query.formSubmissions.findFirst({
     where: and(eq(formSubmissions.projectId, d.projectId), eq(formSubmissions.isDraft, false)),

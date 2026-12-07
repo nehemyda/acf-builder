@@ -159,6 +159,11 @@ export const projects = pgTable(
      * false = an Admin approves in internal review and the build starts ("Approve & build").
      */
     requireClientApproval: boolean("require_client_approval"),
+    /**
+     * How much AI review the design gets: "fast" | "standard" | "best" (see @acfb/db/settings).
+     * null = use the agency default (organizations.settings.designSpeed, default "best").
+     */
+    designSpeed: text("design_speed"),
     ...timestamps,
   },
   (t) => [index("projects_org_status_idx").on(t.organizationId, t.status), index("projects_client_idx").on(t.clientId)],
@@ -362,7 +367,7 @@ export const designs = pgTable(
     status: designStatusEnum("status").notNull().default("generating"),
     /** Validation warnings + self-review notes for the Admin. */
     issues: jsonb("issues").$type<DesignIssue[]>().notNull().default([]),
-    selfReview: jsonb("self_review").$type<{ loops: number; fixed: string[]; remaining: string[] }>(),
+    selfReview: jsonb("self_review").$type<{ loops: number; fixed: string[]; remaining: string[]; skipped?: string }>(),
     /** { [pageSlug]: { "375": key, "768": key, "1440": key } } — S3 keys */
     screenshots: jsonb("screenshots").$type<Record<string, Record<string, string>>>(),
     aiUsage: jsonb("ai_usage").$type<AiUsage>(),

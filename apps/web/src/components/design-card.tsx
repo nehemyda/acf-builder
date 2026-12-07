@@ -1,8 +1,10 @@
 import Link from "next/link";
-import { ArrowRight, Loader2, Palette } from "lucide-react";
+import { ArrowRight, Palette } from "lucide-react";
 import { db, designs, eq } from "@acfb/db";
 import type { ProjectStatus } from "@acfb/shared";
 import { Card } from "@/components/ui";
+import { DesignProgress } from "@/components/design-progress";
+import { loadDesignProgress } from "@/lib/design-progress";
 
 const DESIGN_STATES: ProjectStatus[] = [
   "design_generating", "design_failed", "design_internal_review", "design_client_review", "design_revision", "design_approved",
@@ -19,7 +21,7 @@ const CLIENT_TEXT: Partial<Record<ProjectStatus, string>> = {
 };
 
 /** Design status + link to the preview, for the admin and client project pages. */
-export async function DesignCard({ project, audience }: { project: { id: string; status: ProjectStatus; currentDesignId: string | null; approvedDesignId: string | null; revisionRound: number; revisionLimit: number }; audience: "staff" | "client" }) {
+export async function DesignCard({ project, audience }: { project: { id: string; organizationId: string; status: ProjectStatus; currentDesignId: string | null; approvedDesignId: string | null; revisionRound: number; revisionLimit: number }; audience: "staff" | "client" }) {
   if (!DESIGN_STATES.includes(project.status) && !project.currentDesignId) return null;
   const d = project.currentDesignId ? await db.query.designs.findFirst({ where: eq(designs.id, project.currentDesignId), columns: { version: true, source: true } }) : undefined;
   const clientCanOpen = audience === "staff" || !["design_generating", "design_failed", "design_internal_review"].includes(project.status);
@@ -29,11 +31,7 @@ export async function DesignCard({ project, audience }: { project: { id: string;
       <div className="flex items-center gap-2 font-semibold">
         <Palette size={18} className="text-primary" /> Design
       </div>
-      {project.status === "design_generating" && (
-        <p className="flex items-center gap-2 text-sm text-muted">
-          <Loader2 size={14} className="animate-spin" /> Generating…
-        </p>
-      )}
+      {project.status === "design_generating" && <DesignProgress info={await loadDesignProgress(project)} />}
       {audience === "client" ? (
         <p className="text-sm text-muted">{CLIENT_TEXT[project.status] ?? "In progress."}</p>
       ) : (

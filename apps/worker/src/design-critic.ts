@@ -37,6 +37,12 @@ const APP_URL = process.env.APP_URL ?? "http://localhost:3000";
 const MAX_ROUNDS = 2;
 const REVIEW_BUDGET_USD = Number(process.env.REVIEW_BUDGET_USD ?? 1.5);
 
+/** Review depth per design speed ("fast" skips the review before it gets here). */
+export const REVIEW_LEVELS: Record<"standard" | "best", { rounds: number; budgetUsd: number }> = {
+  standard: { rounds: 1, budgetUsd: Math.min(0.6, REVIEW_BUDGET_USD) },
+  best: { rounds: MAX_ROUNDS, budgetUsd: REVIEW_BUDGET_USD },
+};
+
 type Composed = Section<"composed">;
 interface Target {
   page: string;
@@ -131,7 +137,7 @@ function replaceSection(spec: DesignSpec, id: string, fields: Composed["fields"]
   return next;
 }
 
-export async function critiqueDesignV2({ designId, loop }: { designId: string; loop: number }): Promise<{ changed: boolean; skipped?: string }> {
+export async function critiqueDesignV2({ designId, loop, level = "best" }: { designId: string; loop: number; level?: keyof typeof REVIEW_LEVELS }): Promise<{ changed: boolean; skipped?: string }> {
   const d = await db.query.designs.findFirst({ where: eq(designs.id, designId) });
   if (!d?.spec) return { changed: false, skipped: "No spec" };
   const sub = await db.query.formSubmissions.findFirst({
@@ -147,6 +153,7 @@ export async function critiqueDesignV2({ designId, loop }: { designId: string; l
       await db.update(designs).set({ spec: s }).where(eq(designs.id, designId));
     },
     fixedBefore: d.selfReview?.fixed ?? [],
+    ...REVIEW_LEVELS[level],
   });
   await db
     .update(designs)
@@ -169,6 +176,10 @@ export interface CritiqueRun {
   save: (spec: DesignSpec) => Promise<void>;
   fixedBefore?: string[];
   log?: (m: string) => void;
+  /** Critique → revise → judge rounds (default 2). */
+  rounds?: number;
+  /** Spending cap for this run (default REVIEW_BUDGET_USD). */
+  budgetUsd?: number;
 }
 
 /** The loop itself (works on any saved spec: a design row, or a lab file). */
@@ -177,6 +188,8 @@ export async function critiqueSpec(
 ): Promise<{ changed: boolean; spec: DesignSpec; fixed: string[]; remaining: string[]; scores: Record<string, unknown>; usage: AiUsageTotals[] }> {
   const { input, save } = run;
   const log = run.log ?? (() => {});
+  const rounds = run.rounds ?? MAX_ROUNDS;
+  const budget = run.budgetUsd ?? REVIEW_BUDGET_USD;
   // Critic and judge only score and compare: low thinking. Pro judges too: Flash's pairwise picks
   // disagreed with the rubric critic in testing. The reviser redesigns, so it keeps full thinking.
   const ai = new Session({ thinking: "low" });
@@ -184,8 +197,8 @@ export async function critiqueSpec(
   const reviser = new Session();
   const spent = () => [ai.usage, judge.usage, reviser.usage].reduce((n, u) => n + estimateCost(u.model, u.inputTokens, u.outputTokens), 0);
   const overBudget = () => {
-    const over = spent() >= REVIEW_BUDGET_USD;
-    if (over) log(`review budget reached ($${spent().toFixed(2)} of $${REVIEW_BUDGET_USD}): keeping the best version so far`);
+    const over = spent() >= budget;
+    if (over) log(`review budget reached ($${spent().toFixed(2)} of $${budget}): keeping the best version so far`);
     return over;
   };
   const facts = factSheet(input);
@@ -203,7 +216,7 @@ export async function critiqueSpec(
     open = open.filter((t) => t.page === "home" || (checks.get(t.s.id) ?? []).some((c) => !c.ok));
     log(`reviewing ${open.length} section(s)`);
 
-    for (let round = 0; round < MAX_ROUNDS && open.length; round++) {
+    for (let round = 0; round < rounds && open.length; round++) {
       if (overBudget()) break;
       // 1. Critique every open section (4 at a time).
       const crit = new Map<string, Awaited<ReturnType<typeof critiqueSection>>>();

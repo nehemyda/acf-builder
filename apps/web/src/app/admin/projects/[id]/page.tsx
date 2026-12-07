@@ -10,6 +10,9 @@ import { SiteCard } from "@/components/site-card";
 import { ProjectHistory } from "@/components/history";
 import { UsageCard } from "@/components/usage-card";
 import { ProjectApprovalToggle } from "@/components/approval-toggle";
+import { ProjectDesignSpeed } from "@/components/design-speed";
+import { stageTimes } from "@/lib/eta";
+import { isDesignSpeed } from "@acfb/db/settings";
 import { agencySettings } from "@acfb/db/settings";
 import { Card, PageHeader, ProgressBar, StatusBadge } from "@/components/ui";
 import { getDraft, getLatestSubmission } from "@/lib/forms";
@@ -35,6 +38,7 @@ export default async function AdminProject({ params }: PageProps<"/admin/project
   const industry = typeof shown?.["business.industry"] === "string" ? (shown["business.industry"] as string) : null;
   const completeness = shown ? computeCompleteness(buildFormTemplate(industry), shown) : null;
   const canReview = isAdmin(u.role) && p.status === "in_review";
+  const agency = await agencySettings(p.organizationId);
   const pending = sub ? await pendingContentChanges(p) : { target: null, changes: [] };
   const applyBlocked =
     pending.target === "site"
@@ -94,7 +98,19 @@ export default async function AdminProject({ params }: PageProps<"/admin/project
         <div className="space-y-4 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:self-start lg:overflow-y-auto lg:pb-2">
 
           <ProjectActions projectId={p.id} status={p.status} role={u.role} />
-          {!SITE_BUILT.includes(p.status) && <ProjectApprovalToggle projectId={p.id} value={p.requireClientApproval} agencyDefault={(await agencySettings(p.organizationId)).requireClientApproval} canEdit={isAdmin(u.role)} />}
+          {!SITE_BUILT.includes(p.status) && (
+            <>
+              <ProjectApprovalToggle projectId={p.id} value={p.requireClientApproval} agencyDefault={agency.requireClientApproval} canEdit={isAdmin(u.role)} />
+              <ProjectDesignSpeed
+                projectId={p.id}
+                value={isDesignSpeed(p.designSpeed) ? p.designSpeed : null}
+                agencyDefault={agency.designSpeed}
+                times={await stageTimes(p.organizationId)}
+                canEdit={isAdmin(u.role)}
+                locked={p.status === "design_generating"}
+              />
+            </>
+          )}
           <SiteCard project={p} role={u.role} />
           <DesignCard project={p} audience="staff" />
           <UsageCard projectId={p.id} />

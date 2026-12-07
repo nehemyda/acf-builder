@@ -1,4 +1,5 @@
-import { and, auditLogs, db, desc, eq, qaRuns, siteEnvironments, sites } from "@acfb/db";
+import { and, auditLogs, db, desc, eq, projects, qaRuns, siteEnvironments, sites } from "@acfb/db";
+import { stageTimes } from "./eta";
 import type { ProjectStatus } from "@acfb/shared";
 import { PROGRESS_STATES, type BuildProgressInfo } from "./build-progress-types";
 
@@ -26,5 +27,7 @@ export async function loadBuildProgress(projectId: string, status: ProjectStatus
     const run = await db.query.qaRuns.findFirst({ where: eq(qaRuns.projectId, projectId), orderBy: desc(qaRuns.createdAt) });
     if (run?.status === "running") step = run.currentStep ?? "Starting checks";
   }
-  return { since, step, doneSteps };
+  const project = await db.query.projects.findFirst({ where: eq(projects.id, projectId), columns: { organizationId: true } });
+  const expect = project ? (await stageTimes(project.organizationId)).build : undefined;
+  return { since, step, doneSteps, expect };
 }

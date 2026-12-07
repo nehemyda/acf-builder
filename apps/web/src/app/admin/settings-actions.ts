@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db, eq, organizations, projects, writeAudit } from "@acfb/db";
-import { readSettings } from "@acfb/db/settings";
+import { DESIGN_SPEEDS, isDesignSpeed, readSettings, type DesignSpeed } from "@acfb/db/settings";
 import { getAccessibleProject, requireAdmin } from "@/lib/session";
 
 type Result = { ok: true } | { ok: false; error: string };
@@ -106,6 +106,74 @@ export async function setIntakeSettings(input: z.input<typeof intakeInput>): Pro
       });
     });
     revalidatePath("/admin/settings");
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+}
+
+const speedInput = z.object({
+  projectId: z.string().uuid(),
+  /** "default" = follow the agency setting */
+  value: z.enum([...DESIGN_SPEEDS, "default"]),
+});
+
+/** Per-project design speed (how much AI review the next design gets). */
+export async function setProjectDesignSpeed(input: z.input<typeof speedInput>): Promise<Result> {
+  try {
+    const u = await requireAdmin();
+    const { projectId, value } = speedInput.parse(input);
+    const p = await getAccessibleProject(u, projectId);
+    if (!p) return { ok: false, error: "Project not found" };
+    const next = value === "default" ? null : value;
+    if (next === p.designSpeed) return { ok: true };
+    await db.transaction(async (tx) => {
+      await tx.update(projects).set({ designSpeed: next }).where(eq(projects.id, p.id));
+      await writeAudit(tx, {
+        organizationId: p.organizationId,
+        actorType: "user",
+        actorId: u.id,
+        action: "project.design_speed_changed",
+        entityType: "project",
+        entityId: p.id,
+        before: { designSpeed: p.designSpeed },
+        after: { designSpeed: next },
+      });
+    });
+    revalidatePath(`/admin/projects/${p.id}`);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+}
+
+/** Agency default design speed for projects without their own choice. */
+export async function setAgencyDesignSpeed(speed: DesignSpeed): Promise<Result> {
+  try {
+    const u = await requireAdmin();
+    if (!isDesignSpeed(speed)) return { ok: false, error: "Unknown design speed" };
+    const org = await db.query.organizations.findFirst({ where: eq(organizations.id, u.organizationId) });
+    if (!org) return { ok: false, error: "Agency not found" };
+    const before = readSettings(org.settings);
+    if (before.designSpeed === speed) return { ok: true };
+    await db.transaction(async (tx) => {
+      await tx
+        .update(organizations)
+        .set({ settings: { ...org.settings, designSpeed: speed } })
+        .where(eq(organizations.id, org.id));
+      await writeAudit(tx, {
+        organizationId: org.id,
+        actorType: "user",
+        actorId: u.id,
+        action: "agency.settings_changed",
+        entityType: "organization",
+        entityId: org.id,
+        before: { designSpeed: before.designSpeed },
+        after: { designSpeed: speed },
+      });
+    });
+    revalidatePath("/admin/settings");
+    revalidatePath("/admin", "layout");
     return { ok: true };
   } catch (e) {
     return { ok: false, error: (e as Error).message };

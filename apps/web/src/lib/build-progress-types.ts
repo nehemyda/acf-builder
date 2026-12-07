@@ -8,6 +8,8 @@ export interface BuildProgressInfo {
   step: string | null;
   /** Site setup steps done so far (db, container, wp_install, plugins, theme, content). */
   doneSteps: string[];
+  /** Usual seconds per stage for this agency (learned from past runs). */
+  expect?: Record<string, number>;
 }
 
 /** Statuses after design approval, where the tracker is shown. */

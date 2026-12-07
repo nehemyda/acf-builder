@@ -55,7 +55,9 @@ export function BuildProgress({ status, info, className }: { status: ProjectStat
   const stages = STAGES.filter((s) => !["launching", "live"].includes(s.key) || status === "launching" || status === "live");
   const current = stages.findIndex((s) => s.key === stageKey);
   if (current < 0) return null;
-  const stage = stages[current]!;
+  // Learned durations (this agency's past runs) replace the built-in guesses.
+  const expectOf = (key: string) => info?.expect?.[key] ?? STAGES.find((x) => x.key === key)?.expect ?? 0;
+  const stage = { ...stages[current]!, expect: expectOf(stages[current]!.key) };
 
   const elapsed = info?.since ? Math.max(0, (now - new Date(info.since).getTime()) / 1000) : null;
   // Known sub-progress (setup steps, QA phase), else an estimate from time — never shown as finished while running.
@@ -74,6 +76,11 @@ export function BuildProgress({ status, info, className }: { status: ProjectStat
   // Time-based estimate eases towards 90% (63% of that at the usual duration), so an overrun slows down instead of stalling.
   const timed = elapsed != null && stage.expect ? 0.9 * (1 - Math.exp(-elapsed / stage.expect)) : 0;
   const pct = Math.round(Math.min(0.95, Math.max(known, timed, 0.04)) * 100);
+  // Time left until the next resting point (launch-ready, or live while launching).
+  const endKey = status === "launching" ? "live" : "ready_for_launch";
+  const end = stages.findIndex((x) => x.key === endKey);
+  const later = stages.slice(current + 1, end < 0 ? undefined : end).reduce((n, x) => n + expectOf(x.key), 0);
+  const leftSec = Math.max(stage.expect * (1 - Math.max(known, timed)), elapsed != null ? stage.expect - elapsed : stage.expect, 0) + later;
 
   return (
     <div className={cn("space-y-3 rounded-lg border border-border bg-surface p-3", className)}>
@@ -123,7 +130,10 @@ export function BuildProgress({ status, info, className }: { status: ProjectStat
             <span className="flex min-w-0 items-center gap-1.5 font-medium text-primary">
               <Loader2 size={14} className="shrink-0 animate-spin" /> <span className="truncate">{stage.title}</span>
             </span>
-            <span className="shrink-0 tabular-nums text-xs text-muted">{pct}%</span>
+            <span className="shrink-0 tabular-nums text-xs text-muted">
+              {leftSec >= 30 ? `~${Math.ceil(leftSec / 60)} min left · ` : ""}
+              {pct}%
+            </span>
           </div>
           <div className="relative h-2 overflow-hidden rounded-full bg-primary-soft" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={stage.title}>
             <div className="acfb-stripes h-full rounded-full bg-primary transition-[width] duration-1000 ease-out" style={{ width: `${pct}%` }} />

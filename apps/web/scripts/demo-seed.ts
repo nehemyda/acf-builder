@@ -3,7 +3,7 @@
  * FICTIONAL restaurant — end to end through the real pipeline and stops at
  * "Ready for launch". Safe to re-run: skips if the project exists.
  *
- * Run (with pnpm infra:up, pnpm temporal and pnpm dev running): pnpm demo:seed [goldenfork|harborpine|emberoak|stillwater|northline|brightpath] [--auto-approve] [--name "<project name>"]
+ * Run (with pnpm infra:up, pnpm temporal and pnpm dev running): pnpm demo:seed [goldenfork|harborpine|emberoak|stillwater|northline|brightpath] [--auto-approve] [--name "<project name>"] [--speed fast|standard|best]
  * Takes ~8–12 minutes (AI design, WordPress build, QA).
  */
 import { Client, Connection } from "@temporalio/client";
@@ -414,6 +414,7 @@ const CLIENTS = {
  *                    review, like a real project: review it in the admin, send it to the client or
  *                    share a review link.
  *   --name "<name>"  create a separate project under this name (e.g. a test copy).
+ *   --speed <s>      design speed for a new project: fast | standard | best (default: agency setting).
  *   --clone <url>    "Keep my current website design": rebuild that site's look with new content
  *                    (no design review; WordPress is built straight after the design).
  */
@@ -424,9 +425,11 @@ const opt = (f: string) => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 const AUTO_APPROVE = flag("--auto-approve");
-const which = (args.find((a) => !a.startsWith("--") && !["--name", "--clone"].includes(args[args.indexOf(a) - 1] ?? "")) ?? "goldenfork") as keyof typeof CLIENTS;
+const which = (args.find((a) => !a.startsWith("--") && !["--name", "--clone", "--speed"].includes(args[args.indexOf(a) - 1] ?? "")) ?? "goldenfork") as keyof typeof CLIENTS;
 if (!(which in CLIENTS)) throw new Error(`Unknown demo client "${which}" (${Object.keys(CLIENTS).join(", ")})`);
 const PROJECT_NAME = opt("--name") ?? CLIENTS[which].client.business;
+const SPEED = opt("--speed") ?? null;
+if (SPEED && !["fast", "standard", "best"].includes(SPEED)) throw new Error(`--speed must be fast, standard or best (got ${SPEED})`);
 const CLIENT = CLIENTS[which].client;
 const CLONE_URL = opt("--clone");
 const ANSWERS: Answers = CLONE_URL ? { ...CLIENTS[which].answers, "site.mode": "clone", "site.cloneUrl": CLONE_URL } : CLIENTS[which].answers;
@@ -461,7 +464,7 @@ async function main() {
     const template = buildFormTemplate(CLIENT.industry);
     const { score, missingRequired } = computeCompleteness(template, ANSWERS);
     if (missingRequired.length) throw new Error(`Demo answers miss required fields: ${missingRequired.map((m) => m.fieldId).join(", ")}`);
-    [p] = await db.insert(projects).values({ organizationId: org.id, clientId: client!.id, name: PROJECT_NAME, industry: CLIENT.industry, status: "draft" }).returning();
+    [p] = await db.insert(projects).values({ organizationId: org.id, clientId: client!.id, name: PROJECT_NAME, industry: CLIENT.industry, status: "draft", designSpeed: SPEED }).returning();
     await db.insert(formSubmissions).values({ projectId: p!.id, version: 0, templateVersion: template.version, data: ANSWERS, completeness: score, isDraft: true });
     await db.insert(formSubmissions).values({ projectId: p!.id, version: 1, templateVersion: template.version, data: ANSWERS, completeness: score, isDraft: false, submittedBy: clientUser!.id, submittedAt: new Date() });
     await writeAudit(db, { organizationId: org.id, actorType: "system", actorId: null, action: "project.created", entityType: "project", entityId: p!.id, after: { name: PROJECT_NAME }, meta: { source: "demo-seed" } });
@@ -472,7 +475,18 @@ async function main() {
   }
   const projectId = p!.id;
   const handle = temporal.workflow.getHandle(projectWorkflowId(projectId));
-  const move = (req: TransitionRequest) => handle.executeUpdate("transition", { args: [req] });
+  // The DB status can change a moment before the workflow's own state does (the status is written by an
+  // activity): an update sent in that gap is rejected by the validator, so retry a few times.
+  const move = async (req: TransitionRequest) => {
+    for (let i = 0; ; i++) {
+      try {
+        return await handle.executeUpdate("transition", { args: [req] });
+      } catch (e) {
+        if (i >= 4) throw e;
+        await sleep(2000);
+      }
+    }
+  };
   const status = async () => (await db.query.projects.findFirst({ where: eq(projects.id, projectId) }))!.status;
 
   /** Does the next human step for the current status; waits while the system works. */
