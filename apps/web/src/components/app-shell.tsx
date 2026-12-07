@@ -23,19 +23,20 @@ export async function AppShell({
   return (
     <div className="flex min-h-full flex-1 flex-col">
       <header className="sticky top-0 z-20 border-b border-border bg-surface/90 backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-7xl items-center gap-6 px-4">
-          <Link href="/" className="flex items-center gap-2 font-semibold">
+        <div className="mx-auto flex h-14 max-w-7xl items-center gap-4 px-4">
+          <Link href="/" className="flex shrink-0 items-center gap-2 whitespace-nowrap font-semibold">
             <span className="grid h-7 w-7 place-items-center rounded-md bg-primary text-xs font-bold text-white">AB</span>
-            <span className="hidden sm:inline">ACF Builder</span>
+            <span className="hidden lg:inline">ACF Builder</span>
           </Link>
-          <nav className="flex items-center gap-1 text-sm">
+          {/* Many sections: the nav scrolls sideways on narrow screens instead of wrapping the header. */}
+          <nav className="flex min-w-0 items-center gap-0.5 overflow-x-auto text-sm [scrollbar-width:none]">
             {nav.map((item) => (
-              <Link key={item.href} href={item.href} className="rounded-md px-3 py-1.5 text-muted hover:bg-background hover:text-foreground">
+              <Link key={item.href} href={item.href} className="shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-muted hover:bg-background hover:text-foreground">
                 {item.label}
               </Link>
             ))}
           </nav>
-          <div className="ml-auto flex items-center gap-3 text-sm">
+          <div className="ml-auto flex shrink-0 items-center gap-3 text-sm">
             <Link href="/notifications" className="relative rounded-md p-2 text-muted hover:bg-background hover:text-foreground" aria-label="Notifications">
               <Bell size={18} />
               {n > 0 && (
@@ -44,7 +45,7 @@ export async function AppShell({
                 </span>
               )}
             </Link>
-            <div className="hidden text-right leading-tight sm:block">
+            <div className="hidden whitespace-nowrap text-right leading-tight xl:block">
               <div className="font-medium">{user.name}</div>
               <div className="text-xs text-muted">
                 {ROLE_LABELS[user.role]} · {user.organizationName}

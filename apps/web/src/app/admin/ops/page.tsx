@@ -1,8 +1,10 @@
 import Link from "next/link";
-import { and, db, desc, eq, gte, opsDigests, opsIncidents, projects, sql, type AiUsage } from "@acfb/db";
+import { and, count, db, desc, eq, gte, opsDigests, opsIncidents, projects, sql, type AiUsage } from "@acfb/db";
 import { estimateCost } from "@acfb/db/usage";
 import { Badge, Card, PageHeader } from "@/components/ui";
 import { requireAdmin } from "@/lib/session";
+import { Pager } from "@/components/pager";
+import { parsePage, withParams } from "@/lib/paging";
 import { IncidentActions } from "./incident-actions";
 
 export const metadata = { title: "Ops agent" };
@@ -55,14 +57,18 @@ export default async function OpsPage({ searchParams }: PageProps<"/admin/ops">)
   const since30 = new Date(Date.now() - 30 * 86_400_000);
   const today = new Date(new Date().toISOString().slice(0, 10) + "T00:00:00Z");
 
-  const [incidents, counts, top, digests, spendRows] = await Promise.all([
+  const { page, size, offset } = parsePage(sp, 20);
+  const incidentWhere = and(eq(opsIncidents.organizationId, org), show === "open" ? eq(opsIncidents.state, "open") : gte(opsIncidents.createdAt, since30));
+  const [incidents, [{ n: incidentTotal } = { n: 0 }], counts, top, digests, spendRows] = await Promise.all([
     db
       .select({ i: opsIncidents, projectName: projects.name })
       .from(opsIncidents)
       .leftJoin(projects, eq(projects.id, opsIncidents.projectId))
-      .where(and(eq(opsIncidents.organizationId, org), show === "open" ? eq(opsIncidents.state, "open") : gte(opsIncidents.createdAt, since30)))
+      .where(incidentWhere)
       .orderBy(desc(opsIncidents.createdAt))
-      .limit(50),
+      .limit(size)
+      .offset(offset),
+    db.select({ n: count() }).from(opsIncidents).where(incidentWhere),
     db
       .select({
         open: sql<number>`count(*) filter (where ${opsIncidents.state} = 'open')::int`,
@@ -242,6 +248,7 @@ export default async function OpsPage({ searchParams }: PageProps<"/admin/ops">)
                 })}
               </div>
             )}
+            <Pager page={page} size={size} total={incidentTotal} href={(n) => withParams("/admin/ops", { show: show === "all" ? "all" : undefined, day: dayParam ?? undefined }, { page: n })} />
           </div>
         </div>
 

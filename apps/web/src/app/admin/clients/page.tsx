@@ -1,10 +1,12 @@
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { ArrowDown, ArrowUp, Mail, Phone, Search } from "lucide-react";
-import { clients, db, projects, desc, eq } from "@acfb/db";
+import { clients, db, projects, and, asc, count, desc, eq, inArray, or, sql } from "@acfb/db";
 import { isAdmin, type ProjectStatus } from "@acfb/shared";
 import { ClientsViewToggle } from "@/components/pipeline-view-toggle";
 import { Card, PageHeader, StatusBadge } from "@/components/ui";
+import { Pager } from "@/components/pager";
+import { parsePage, withParams } from "@/lib/paging";
 import { CLIENTS_VIEW_COOKIE } from "@/lib/pipeline-view";
 import { requireStaff } from "@/lib/session";
 import { cn, timeAgo } from "@/lib/utils";
@@ -25,35 +27,48 @@ export default async function ClientsPage({ searchParams }: PageProps<"/admin/cl
   const sort = (["name", "contact", "projects", "added"].includes(one("sort") ?? "") ? one("sort") : "added") as Sort;
   const dir = one("dir") === "asc" ? "asc" : "desc";
 
-  const list = await db.select().from(clients).where(eq(clients.organizationId, u.organizationId)).orderBy(desc(clients.createdAt));
-  const projs = await db
-    .select({ id: projects.id, name: projects.name, status: projects.status, updatedAt: projects.updatedAt, clientId: projects.clientId })
-    .from(projects)
-    .where(eq(projects.organizationId, u.organizationId))
-    .orderBy(desc(projects.updatedAt));
-  const rows: Row[] = list.map((c) => ({ c, projects: projs.filter((p) => p.clientId === c.id) }));
+  const { page, size, offset } = parsePage(sp);
 
-  const needle = q.trim().toLowerCase();
-  const filtered = rows.filter(
-    (r) => !needle || [r.c.businessName, r.c.contactName ?? "", r.c.contactEmail ?? "", r.c.contactPhone ?? "", ...r.projects.map((p) => p.name)].some((s) => s.toLowerCase().includes(needle)),
+  // Filter, sort and page in the database; projects are loaded only for the clients on this page.
+  const needle = q.trim();
+  const like = `%${needle.replace(/[%_\\]/g, (m) => `\\${m}`)}%`;
+  const where = and(
+    eq(clients.organizationId, u.organizationId),
+    needle
+      ? or(
+          sql`${clients.businessName} ilike ${like}`,
+          sql`${clients.contactName} ilike ${like}`,
+          sql`${clients.contactEmail} ilike ${like}`,
+          sql`${clients.contactPhone} ilike ${like}`,
+          sql`exists (select 1 from ${projects} where ${projects.clientId} = ${clients.id} and ${projects.name} ilike ${like})`,
+        )
+      : undefined,
   );
-  const cmp: Record<Sort, (a: Row, b: Row) => number> = {
-    name: (a, b) => a.c.businessName.localeCompare(b.c.businessName),
-    contact: (a, b) => (a.c.contactName ?? "").localeCompare(b.c.contactName ?? ""),
-    projects: (a, b) => a.projects.length - b.projects.length,
-    added: (a, b) => a.c.createdAt.getTime() - b.c.createdAt.getTime(),
-  };
-  const sorted = [...filtered].sort((a, b) => (dir === "asc" ? 1 : -1) * cmp[sort](a, b));
-  const href = (patch: Record<string, string>) => {
-    const p = new URLSearchParams({ view, ...(q ? { q } : {}), sort, dir, ...patch });
-    return `/admin/clients?${p}`;
-  };
+  // Spelled out: drizzle may leave columns unqualified in order-by expressions.
+  const projectCount = sql<number>`(select count(*)::int from projects p where p.client_id = clients.id)`;
+  const order = { name: clients.businessName, contact: clients.contactName, projects: projectCount, added: clients.createdAt }[sort];
+  const by = dir === "asc" ? asc : desc;
+  const [list, [{ n: matching } = { n: 0 }], [{ n: totalClients } = { n: 0 }]] = await Promise.all([
+    db.select().from(clients).where(where).orderBy(by(order), desc(clients.createdAt)).limit(size).offset(offset),
+    db.select({ n: count() }).from(clients).where(where),
+    db.select({ n: count() }).from(clients).where(eq(clients.organizationId, u.organizationId)),
+  ]);
+  const projs = list.length
+    ? await db
+        .select({ id: projects.id, name: projects.name, status: projects.status, updatedAt: projects.updatedAt, clientId: projects.clientId })
+        .from(projects)
+        .where(inArray(projects.clientId, list.map((c) => c.id)))
+        .orderBy(desc(projects.updatedAt))
+    : [];
+  const sorted: Row[] = list.map((c) => ({ c, projects: projs.filter((p) => p.clientId === c.id) }));
+  const current = { view, q: q || undefined, sort, dir, page: String(page) };
+  const href = (patch: Record<string, string>) => withParams("/admin/clients", current, { page: "1", ...patch });
 
   return (
     <>
       <PageHeader
         title="Clients"
-        subtitle={`${rows.length} business${rows.length === 1 ? "" : "es"} you build websites for. Each gets a login to the client portal.`}
+        subtitle={`${totalClients} business${totalClients === 1 ? "" : "es"} you build websites for. Each gets a login to the client portal.`}
         actions={
           <div className="flex items-center gap-2">
             <ClientsViewToggle view={view} />
@@ -77,7 +92,7 @@ export default async function ClientsPage({ searchParams }: PageProps<"/admin/cl
 
       {sorted.length === 0 ? (
         <Card className="p-10 text-center text-sm text-muted">
-          {rows.length === 0 ? "No clients yet." : "No clients match."}{" "}
+          {totalClients === 0 ? "No clients yet." : "No clients match."}{" "}
           {q && (
             <Link href={`/admin/clients?view=${view}`} className="text-primary hover:underline">
               Clear search
@@ -89,7 +104,9 @@ export default async function ClientsPage({ searchParams }: PageProps<"/admin/cl
           {sorted.map((r) => (
             <Card key={r.c.id} className="space-y-3 p-4">
               <div>
-                <div className="font-semibold">{r.c.businessName}</div>
+                <Link href={`/admin/clients/${r.c.id}`} className="font-semibold hover:text-primary hover:underline">
+                  {r.c.businessName}
+                </Link>
                 <div className="text-xs text-muted">Added {timeAgo(r.c.createdAt)}</div>
               </div>
               <Contact c={r.c} />
@@ -119,7 +136,16 @@ export default async function ClientsPage({ searchParams }: PageProps<"/admin/cl
             <tbody>
               {sorted.map((r) => (
                 <tr key={r.c.id} className="border-b border-border align-top last:border-0 hover:bg-background">
-                  <td className="px-3 py-3 font-medium">{r.c.businessName}</td>
+                  <td className="px-3 py-3 font-medium">
+                    <Link href={`/admin/clients/${r.c.id}`} className="hover:text-primary hover:underline">
+                      {r.c.businessName}
+                    </Link>
+                    <div className="mt-0.5 text-xs font-normal text-muted">
+                      <Link href={`/admin/clients/${r.c.id}`} className="hover:text-primary">
+                        View details →
+                      </Link>
+                    </div>
+                  </td>
                   <td className="px-3 py-3">
                     <Contact c={r.c} />
                   </td>
@@ -133,6 +159,7 @@ export default async function ClientsPage({ searchParams }: PageProps<"/admin/cl
           </table>
         </Card>
       )}
+      <Pager page={page} size={size} total={matching} href={(n) => href({ page: String(n) })} />
     </>
   );
 }

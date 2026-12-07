@@ -26,7 +26,19 @@ export function describeAudit(action: string, after: unknown, meta: unknown): st
     const v = (after as { requireClientApproval?: boolean | null })?.requireClientApproval;
     return `Client approval set to ${v === null || v === undefined ? "agency default" : v ? "on" : "off"}`;
   }
-  if (action === "agency.settings_changed") return `Agency default: client approval ${(after as { requireClientApproval?: boolean })?.requireClientApproval ? "on" : "off"}`;
+  if (action === "agency.settings_changed") {
+    const a = after as { requireClientApproval?: boolean; designSpeed?: string };
+    if (a?.designSpeed) return `Agency default design speed: ${a.designSpeed}`;
+    return `Agency default: client approval ${a?.requireClientApproval ? "on" : "off"}`;
+  }
+  if (action === "project.design_speed_changed") return `Design speed set to ${(after as { designSpeed?: string | null })?.designSpeed ?? "agency default"}`;
+  if (action === "ops.incident_created") {
+    const a = after as { kind?: string; source?: string };
+    const how = { rule: "known cause", cached: "seen before", ai: "explained by AI", none: "not explained" }[a?.source ?? ""] ?? "";
+    return `Ops agent logged a ${a?.kind === "fallback" ? "starter fallback" : `${a?.kind ?? ""} failure`}${how ? ` (${how})` : ""}`;
+  }
+  if (action === "ops.incident_state_changed") return `Incident marked ${(after as { state?: string })?.state ?? "changed"}`;
+  if (action === "ops.digest_created") return `Daily ops digest written for ${(after as { day?: string })?.day ?? "a day"}`;
   if (action === "site.wp_edits_synced") {
     const a = after as { version?: number; changes?: string[] };
     const n = a?.changes?.length ?? 0;

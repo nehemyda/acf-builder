@@ -55,7 +55,7 @@ export default async function AdminProject({ params }: PageProps<"/admin/project
 
   return (
     <>
-      <Link href="/admin" className="mb-4 inline-flex items-center gap-1 text-sm text-muted hover:text-foreground">
+      <Link href="/admin/pipeline" className="mb-4 inline-flex items-center gap-1 text-sm text-muted hover:text-foreground">
         <ChevronLeft size={14} /> Pipeline
       </Link>
       <PageHeader

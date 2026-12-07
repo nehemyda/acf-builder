@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { revalidatePath } from "next/cache";
-import { db, notifications, and, desc, eq, isNull } from "@acfb/db";
+import { db, notifications, and, count, desc, eq, isNull } from "@acfb/db";
+import { Pager } from "@/components/pager";
+import { parsePage, withParams } from "@/lib/paging";
 import { AppShell } from "@/components/app-shell";
 import { Button, Card, PageHeader } from "@/components/ui";
 import { requireUser } from "@/lib/session";
@@ -18,18 +20,20 @@ async function markAllRead() {
   revalidatePath("/notifications");
 }
 
-export default async function NotificationsPage() {
+export default async function NotificationsPage({ searchParams }: PageProps<"/notifications">) {
   const u = await requireUser();
-  const rows = await db.query.notifications.findMany({
-    where: eq(notifications.userId, u.id),
-    orderBy: desc(notifications.createdAt),
-    limit: 100,
-  });
+  const { page, size, offset } = parsePage(await searchParams, 30);
+  const [rows, [{ n: total } = { n: 0 }], [{ n: unread } = { n: 0 }]] = await Promise.all([
+    db.query.notifications.findMany({ where: eq(notifications.userId, u.id), orderBy: desc(notifications.createdAt), limit: size, offset }),
+    db.select({ n: count() }).from(notifications).where(eq(notifications.userId, u.id)),
+    db.select({ n: count() }).from(notifications).where(and(eq(notifications.userId, u.id), isNull(notifications.readAt))),
+  ]);
   const nav =
     u.role === "client"
       ? [{ href: "/portal", label: "My websites" }]
       : [
-          { href: "/admin", label: "Pipeline" },
+          { href: "/admin", label: "Dashboard" },
+          { href: "/admin/pipeline", label: "Pipeline" },
           { href: "/admin/clients", label: "Clients" },
           { href: "/admin/activity", label: "Activity" },
         ];
@@ -39,7 +43,7 @@ export default async function NotificationsPage() {
       <PageHeader
         title="Notifications"
         actions={
-          rows.some((r) => !r.readAt) && (
+          unread > 0 && (
             <form action={markAllRead}>
               <Button variant="secondary" size="sm">
                 Mark all read
@@ -61,6 +65,7 @@ export default async function NotificationsPage() {
         ))}
         {rows.length === 0 && <div className="p-8 text-center text-sm text-muted">You're all caught up.</div>}
       </Card>
+      <Pager page={page} size={size} total={total} href={(n) => withParams("/notifications", {}, { page: n })} />
     </AppShell>
   );
 }

@@ -8,6 +8,7 @@ import { CCFormWizard } from "@/components/cc-form/wizard";
 import { DesignCard } from "@/components/design-card";
 import { ProjectHistory } from "@/components/history";
 import { Card, PageHeader, StatusBadge } from "@/components/ui";
+import { ClientSteps } from "@/components/client-steps";
 import { EDITABLE_STATUSES, getDraft, getLatestSubmission } from "@/lib/forms";
 import { getAccessibleProject, requireClient } from "@/lib/session";
 
@@ -35,6 +36,9 @@ export default async function PortalProject({ params }: PageProps<"/portal/proje
         <ChevronLeft size={14} /> My websites
       </Link>
       <PageHeader title={p.name} subtitle={editable ? "Website content form — your answers save automatically." : `Status: ${STATUS_LABELS[p.status]}`} actions={<StatusBadge status={p.status} />} />
+      <Card className="mb-6 p-4">
+        <ClientSteps status={p.status} />
+      </Card>
 
       {editable && draft ? (
         <CCFormWizard projectId={p.id} initialAnswers={draft.data as Answers} reviewNotes={p.status === "changes_requested" ? draft.reviewNotes : []} />

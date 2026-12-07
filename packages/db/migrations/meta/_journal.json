@@ -141,6 +141,13 @@
       "when": 1796672916709,
       "tag": "0019_ops_agent",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796673892382,
+      "tag": "0020_platform_overview",
+      "breakpoints": true
     }
   ]
 }

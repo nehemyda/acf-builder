@@ -38,7 +38,7 @@ export function ViewToggle({ view, views, path, cookie, label }: { view: string;
 }
 
 export function PipelineViewToggle({ view }: { view: string }) {
-  return <ViewToggle view={view} views={["list", "board"]} path="/admin" cookie={VIEW_COOKIE} label="Pipeline view" />;
+  return <ViewToggle view={view} views={["list", "board"]} path="/admin/pipeline" cookie={VIEW_COOKIE} label="Pipeline view" />;
 }
 
 export function ClientsViewToggle({ view }: { view: string }) {

@@ -31,6 +31,7 @@ export async function staffTransition(input: { projectId: string; to: ProjectSta
   }
   revalidatePath(`/admin/projects/${projectId}`);
   revalidatePath("/admin");
+  revalidatePath("/admin/pipeline");
   return { ok: true };
 }
 
@@ -92,6 +93,7 @@ export async function reviewForm(input: z.input<typeof reviewInput>): Promise<Re
   }
   revalidatePath(`/admin/projects/${projectId}`);
   revalidatePath("/admin");
+  revalidatePath("/admin/pipeline");
   return { ok: true };
 }
 

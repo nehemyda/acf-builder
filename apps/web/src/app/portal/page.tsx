@@ -1,22 +1,16 @@
 import Link from "next/link";
 import { ArrowRight, Plus } from "lucide-react";
-import { db, formSubmissions, projects, and, desc, eq } from "@acfb/db";
+import { db, formSubmissions, projects, siteEnvironments, sites, and, desc, eq, inArray } from "@acfb/db";
+import { designSpeedFor } from "@acfb/db/settings";
 import { getIndustry } from "@acfb/industries";
 import { Button, Card, Input, PageHeader, ProgressBar, StatusBadge } from "@/components/ui";
 import { requireClient } from "@/lib/session";
+import { ClientSteps, clientNext, NextAction } from "@/components/client-steps";
+import { buildTotal, stageTimes } from "@/lib/eta";
 import { timeAgo } from "@/lib/utils";
 import { createProject } from "./actions";
 
 export const metadata = { title: "My websites" };
-
-const NEXT_STEP: Record<string, string> = {
-  draft: "Finish your content form and submit it.",
-  submitted: "Our team will review your content soon.",
-  in_review: "Our team is reviewing your content.",
-  changes_requested: "We need a few updates from you.",
-  approved: "Approved! Your design is next.",
-  rejected: "This project could not proceed.",
-};
 
 export default async function PortalHome() {
   const u = await requireClient();
@@ -27,37 +21,65 @@ export default async function PortalHome() {
     .where(and(eq(projects.organizationId, u.organizationId), eq(projects.clientId, u.clientId)))
     .orderBy(desc(projects.updatedAt));
 
+  // Live addresses, and typical times for the steps the system is running.
+  const ids = rows.map((r) => r.p.id);
+  const [envs, times] = await Promise.all([
+    ids.length
+      ? db
+          .select({ projectId: sites.projectId, url: siteEnvironments.url })
+          .from(siteEnvironments)
+          .innerJoin(sites, eq(sites.id, siteEnvironments.siteId))
+          .where(and(inArray(sites.projectId, ids), eq(siteEnvironments.name, "live")))
+      : Promise.resolve([]),
+    stageTimes(u.organizationId),
+  ]);
+  const etaMin = async (p: (typeof rows)[number]["p"]) => {
+    if (p.status === "design_generating" || p.status === "approved") return Math.ceil(times.design[(await designSpeedFor(p.id)).speed] / 60);
+    if (["design_approved", "provisioning", "building", "qa"].includes(p.status)) return Math.ceil(buildTotal(times) / 60);
+    return null;
+  };
+  const cards = await Promise.all(
+    rows.map(async (r) => ({ ...r, next: clientNext(r.p, { liveUrl: envs.find((e) => e.projectId === r.p.id)?.url, etaMin: await etaMin(r.p) }) })),
+  );
+  const yourTurn = cards.filter((c) => c.next.yourTurn);
+
   return (
     <>
-      <PageHeader title={`Welcome, ${u.name}`} subtitle="Track your website projects and fill in your content." />
+      <PageHeader
+        title={`Welcome, ${u.name}`}
+        subtitle={yourTurn.length ? `${yourTurn.length} website${yourTurn.length === 1 ? " needs" : "s need"} something from you.` : "Track your website projects and fill in your content."}
+      />
 
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-        {rows.map(({ p, completeness }) => (
-          <Link key={p.id} href={`/portal/projects/${p.id}`}>
-            <Card className="flex h-full flex-col gap-4 p-5 transition-shadow hover:shadow-md">
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <div className="font-semibold">{p.name}</div>
-                  <div className="text-xs text-muted">{getIndustry(p.industry)?.label ?? "Industry not chosen yet"}</div>
-                </div>
-                <StatusBadge status={p.status} />
+        {cards.map(({ p, completeness, next }) => (
+          <Card key={p.id} className={`flex h-full flex-col gap-4 p-5 ${next.yourTurn ? "ring-2 ring-primary/30" : ""}`}>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <Link href={`/portal/projects/${p.id}`} className="font-semibold hover:text-primary hover:underline">
+                  {p.name}
+                </Link>
+                <div className="text-xs text-muted">{getIndustry(p.industry)?.label ?? "Industry not chosen yet"}</div>
               </div>
-              <p className="text-sm text-muted">{NEXT_STEP[p.status] ?? "In progress."}</p>
-              {(p.status === "draft" || p.status === "changes_requested") && (
-                <div className="space-y-1">
-                  <div className="flex justify-between text-xs text-muted">
-                    <span>Form completeness</span>
-                    <span>{completeness ?? 0}%</span>
-                  </div>
-                  <ProgressBar value={completeness ?? 0} />
+              <StatusBadge status={p.status} />
+            </div>
+            <ClientSteps status={p.status} />
+            <NextAction next={next} />
+            {(p.status === "draft" || p.status === "changes_requested") && (
+              <div className="space-y-1">
+                <div className="flex justify-between text-xs text-muted">
+                  <span>Form completeness</span>
+                  <span>{completeness ?? 0}%</span>
                 </div>
-              )}
-              <div className="mt-auto flex items-center justify-between text-xs text-muted">
-                <span>Updated {timeAgo(p.updatedAt)}</span>
-                <ArrowRight size={14} />
+                <ProgressBar value={completeness ?? 0} />
               </div>
-            </Card>
-          </Link>
+            )}
+            <div className="mt-auto flex items-center justify-between text-xs text-muted">
+              <span>Updated {timeAgo(p.updatedAt)}</span>
+              <Link href={`/portal/projects/${p.id}`} className="inline-flex items-center gap-1 hover:text-foreground">
+                Details <ArrowRight size={14} />
+              </Link>
+            </div>
+          </Card>
         ))}
 
         <Card className="border-dashed p-5">

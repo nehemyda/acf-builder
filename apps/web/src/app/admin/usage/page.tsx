@@ -3,6 +3,8 @@ import type { ProjectStatus } from "@acfb/shared";
 import { projectUsage, usagePrices, type ProjectUsage } from "@acfb/db/usage";
 import { Badge, Card, PageHeader, StatusBadge } from "@/components/ui";
 import { requireStaff } from "@/lib/session";
+import { Pager } from "@/components/pager";
+import { parsePage, withParams } from "@/lib/paging";
 
 export const metadata = { title: "AI usage" };
 export const dynamic = "force-dynamic";
@@ -44,9 +46,12 @@ function CostBar({ u }: { u: ProjectUsage }) {
   );
 }
 
-export default async function UsagePage() {
+export default async function UsagePage({ searchParams }: PageProps<"/admin/usage">) {
   const u = await requireStaff();
+  const { page, size, offset } = parsePage(await searchParams);
   const list = (await projectUsage({ organizationId: u.organizationId })).reverse();
+  // Totals and averages need every project; only the tables are paged.
+  const shown = list.slice(offset, offset + size);
   const prices = usagePrices();
 
   const now = new Date();
@@ -95,7 +100,7 @@ export default async function UsagePage() {
             </tr>
           </thead>
           <tbody className="divide-y divide-border">
-            {list.map((p) => (
+            {shown.map((p) => (
               <tr key={p.projectId} className="align-top">
                 <td className="px-4 py-3">
                   <Link className="font-medium text-primary hover:underline" href={`/admin/projects/${p.projectId}`}>
@@ -133,6 +138,7 @@ export default async function UsagePage() {
           </tbody>
         </table>
       </Card>
+      <Pager page={page} size={size} total={list.length} href={(n) => withParams("/admin/usage", {}, { page: n })} className="-mt-3 mb-6" />
 
       <h2 className="mb-1 text-base font-semibold">Breakdown per step</h2>
       <p className="mb-3 flex flex-wrap items-center gap-3 text-xs text-muted">
@@ -142,7 +148,7 @@ export default async function UsagePage() {
         <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-full bg-muted" /> AI agent edit</span>
       </p>
       <div className="space-y-2">
-        {list
+        {shown
           .filter((p) => p.rows.length)
           .map((p) => (
             <Card key={p.projectId} className="overflow-hidden">
