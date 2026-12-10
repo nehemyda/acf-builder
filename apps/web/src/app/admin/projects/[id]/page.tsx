@@ -95,7 +95,7 @@ export default async function AdminProject({ params, searchParams }: PageProps<"
 
         {/* Sticky side panel scrolls on its own, so lower cards (usage, history) stay reachable beside a long form. */}
         <div className="space-y-4 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:self-start lg:overflow-y-auto lg:pb-2">
-          <ClientCard client={client} orderId={p.orderId} canEdit={isAdmin(u.role)} />
+          <ClientCard client={client} orderId={p.orderId} canEdit={isAdmin(u.role)} settingsHref={path("settings")} />
           <ProjectActions projectId={p.id} status={p.status} role={u.role} />
           {!SITE_BUILT.includes(p.status) && (
             <>

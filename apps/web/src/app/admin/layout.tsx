@@ -19,7 +19,7 @@ export default async function AdminLayout({ children }: LayoutProps<"/admin">) {
         { href: "/admin/health", label: "Health" },
         // Ops agent (docs/09): Admins only.
         ...(isAdmin(user.role) ? [{ href: "/admin/ops", label: "Ops" }] : []),
-        { href: "/admin/settings", label: "Settings" },
+        { href: `${partnerPath(user.organizationPid)}/settings`, label: "Settings" },
       ]}
     >
       {children}

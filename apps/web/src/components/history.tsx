@@ -9,6 +9,14 @@ const ACTION_LABELS: Record<string, string> = {
   "client.created": "Client created",
 };
 
+const FIELD_LABELS: Record<string, string> = {
+  businessName: "business name",
+  contactName: "contact name",
+  contactEmail: "contact email",
+  contactPhone: "phone",
+  customerId: "Customer ID",
+};
+
 export function describeAudit(action: string, after: unknown, meta: unknown): string {
   if (action === "project.status_changed") {
     const to = (after as { status?: ProjectStatus })?.status;
@@ -16,6 +24,15 @@ export function describeAudit(action: string, after: unknown, meta: unknown): st
     return `${label ?? "Status changed"} → ${to ? STATUS_LABELS[to] : "?"}`;
   }
   if (action === "client.customer_id_changed") return `Customer ID set to ${(after as { customerId?: string | null })?.customerId ?? "none"}`;
+  if (action === "client.updated") return `Client details changed: ${Object.keys((after as object) ?? {}).map((k) => FIELD_LABELS[k] ?? k).join(", ")}`;
+  if (action === "client.login_added") return `Portal login added: ${(after as { email?: string })?.email ?? "?"}`;
+  if (action === "client.login_removed") return `Portal login removed: ${(after as { email?: string })?.email ?? "?"}`;
+  if (action === "client.login_password_reset") return `New password set for ${(after as { email?: string })?.email ?? "a login"}`;
+  if (action === "partner.updated") return "Partner profile or brand changed";
+  if (action === "team.member_added") return `Team member added: ${(after as { email?: string })?.email ?? "?"} (${(after as { role?: string })?.role ?? "?"})`;
+  if (action === "team.member_removed") return `Team member removed: ${(after as { email?: string })?.email ?? "?"}`;
+  if (action === "team.role_changed") return `${(after as { email?: string })?.email ?? "Team member"} is now ${(after as { role?: string })?.role ?? "?"}`;
+  if (action === "team.password_reset") return `New password set for ${(after as { email?: string })?.email ?? "a team member"}`;
   if (action === "partner.pid_changed") return `Partner ID changed to ${(after as { pid?: string })?.pid ?? "?"}`;
   if (action === "asset.uploaded") return `Uploaded ${(after as { fileName?: string })?.fileName ?? "a file"}`;
   if (action === "design.generated" || action === "design.revised") {

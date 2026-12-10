@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArrowRight, Plus } from "lucide-react";
-import { db, formSubmissions, projects, siteEnvironments, sites, and, desc, eq, inArray } from "@acfb/db";
+import { db, formSubmissions, organizations, projects, siteEnvironments, sites, and, desc, eq, inArray } from "@acfb/db";
+import { readBrand } from "@/lib/brand";
 import { designSpeedFor } from "@acfb/db/settings";
 import { getIndustry } from "@acfb/industries";
 import { Button, Card, Input, PageHeader, ProgressBar, StatusBadge } from "@/components/ui";
@@ -23,7 +24,7 @@ export default async function PortalHome() {
 
   // Live addresses, and typical times for the steps the system is running.
   const ids = rows.map((r) => r.p.id);
-  const [envs, times] = await Promise.all([
+  const [envs, times, org] = await Promise.all([
     ids.length
       ? db
           .select({ projectId: sites.projectId, url: siteEnvironments.url })
@@ -32,7 +33,9 @@ export default async function PortalHome() {
           .where(and(inArray(sites.projectId, ids), eq(siteEnvironments.name, "live")))
       : Promise.resolve([]),
     stageTimes(u.organizationId),
+    db.query.organizations.findFirst({ columns: { settings: true }, where: eq(organizations.id, u.organizationId) }),
   ]);
+  const brand = readBrand(org?.settings);
   const etaMin = async (p: (typeof rows)[number]["p"]) => {
     if (p.status === "design_generating" || p.status === "approved") return Math.ceil(times.design[(await designSpeedFor(p.id)).speed] / 60);
     if (["design_approved", "provisioning", "building", "qa"].includes(p.status)) return Math.ceil(buildTotal(times) / 60);
@@ -101,7 +104,21 @@ export default async function PortalHome() {
         ) : (
           <Card className="border-dashed p-5 text-sm text-muted">
             <div className="font-semibold text-foreground">Need another website?</div>
-            <p className="mt-1">Each website is a separate order. Contact us and we&apos;ll set it up for you.</p>
+            <p className="mt-1">
+              Each website is a separate order. Contact us and we&apos;ll set it up for you
+              {brand.supportEmail || brand.supportPhone ? ": " : "."}
+              {brand.supportEmail && (
+                <a href={`mailto:${brand.supportEmail}`} className="font-medium text-primary hover:underline">
+                  {brand.supportEmail}
+                </a>
+              )}
+              {brand.supportEmail && brand.supportPhone && " · "}
+              {brand.supportPhone && (
+                <a href={`tel:${brand.supportPhone}`} className="font-medium text-primary hover:underline">
+                  {brand.supportPhone}
+                </a>
+              )}
+            </p>
           </Card>
         )}
       </div>

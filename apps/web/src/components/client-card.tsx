@@ -1,4 +1,5 @@
-import { Mail, Phone, UserRound } from "lucide-react";
+import Link from "next/link";
+import { Mail, Phone, Settings, UserRound } from "lucide-react";
 import { db, memberships, user, and, eq } from "@acfb/db";
 import { CopyId } from "@/components/copy-id";
 import { Card } from "@/components/ui";
@@ -10,10 +11,13 @@ export async function ClientCard({
   client,
   orderId,
   canEdit,
+  settingsHref,
 }: {
   client: { id: string; organizationId: string; agId: string; customerId: string | null; contactName: string | null; contactEmail: string | null; contactPhone: string | null; createdAt: Date };
   orderId: string;
   canEdit: boolean;
+  /** The client's settings page (details, portal logins, this website's overrides). */
+  settingsHref: string;
 }) {
   const logins = await db
     .select({ id: user.id, name: user.name, email: user.email, since: memberships.createdAt })
@@ -22,7 +26,12 @@ export async function ClientCard({
     .where(and(eq(memberships.organizationId, client.organizationId), eq(memberships.clientId, client.id)));
   return (
     <Card className="space-y-3 p-5 text-sm">
-      <h3 className="font-semibold">Client</h3>
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="font-semibold">Client</h3>
+        <Link href={settingsHref} className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline">
+          <Settings size={13} /> Settings
+        </Link>
+      </div>
       <div className="flex flex-wrap gap-2">
         <CopyId id={client.agId} label="AG-ID" />
         <CopyId id={orderId} label="Order" />

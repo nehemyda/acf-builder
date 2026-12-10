@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { cookies } from "next/headers";
-import { ArrowDown, ArrowUp, Mail, Phone, Search } from "lucide-react";
+import { ArrowDown, ArrowUp, Mail, Phone, Search, Settings } from "lucide-react";
 import { clients, db, projects, and, asc, count, desc, eq, or, sql } from "@acfb/db";
 import { isAdmin } from "@acfb/shared";
 import { Breadcrumbs } from "@/components/breadcrumbs";
@@ -97,6 +97,11 @@ export default async function PartnerClientsPage({ params, searchParams }: PageP
         actions={
           <div className="flex items-center gap-2">
             <ClientsViewToggle view={view} path={base} />
+            {(own || u.role === "super_admin") && (
+              <Link href={`${base}/settings`} className={buttonClass("secondary")}>
+                <Settings size={16} /> Settings
+              </Link>
+            )}
             {own && isAdmin(u.role) && <NewClientButton />}
           </div>
         }

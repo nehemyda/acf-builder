@@ -135,9 +135,14 @@ export default async function PartnersPage() {
                   {r.opsCost > 0 && <div className="text-xs text-muted">ops {usd(r.opsCost)}</div>}
                 </td>
                 <td className="px-4 py-3 text-right">
-                  <Link href={partnerPath(r.pid)} className={buttonClass("secondary", "sm")}>
-                    View clients
-                  </Link>
+                  <div className="flex justify-end gap-2">
+                    <Link href={`${partnerPath(r.pid)}/settings`} className={buttonClass("ghost", "sm")}>
+                      Settings
+                    </Link>
+                    <Link href={partnerPath(r.pid)} className={buttonClass("secondary", "sm")}>
+                      View clients
+                    </Link>
+                  </div>
                 </td>
               </tr>
             ))}
