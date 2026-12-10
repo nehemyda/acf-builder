@@ -80,6 +80,7 @@ const intakeInput = z.object({
   enabled: z.boolean(),
   mode: z.enum(["manual", "auto"]),
   minCompleteness: z.number().int().min(50).max(100),
+  notifyOnStart: z.boolean(),
 });
 
 /** Public CC form (/start/<agency>): open or closed, and what happens to new submissions. */
@@ -90,8 +91,13 @@ export async function setIntakeSettings(input: z.input<typeof intakeInput>): Pro
     const org = await db.query.organizations.findFirst({ where: eq(organizations.id, u.organizationId) });
     if (!org) return { ok: false, error: "Agency not found" };
     const s = org.settings ?? {};
-    const before = { publicIntake: s.publicIntake ?? true, intakeMode: s.intakeMode ?? "manual", intakeMinCompleteness: s.intakeMinCompleteness ?? 80 };
-    const after = { publicIntake: v.enabled, intakeMode: v.mode, intakeMinCompleteness: v.minCompleteness };
+    const before = {
+      publicIntake: s.publicIntake ?? true,
+      intakeMode: s.intakeMode ?? "manual",
+      intakeMinCompleteness: s.intakeMinCompleteness ?? 80,
+      intakeNotifyOnStart: s.intakeNotifyOnStart ?? true,
+    };
+    const after = { publicIntake: v.enabled, intakeMode: v.mode, intakeMinCompleteness: v.minCompleteness, intakeNotifyOnStart: v.notifyOnStart };
     await db.transaction(async (tx) => {
       await tx.update(organizations).set({ settings: { ...s, ...after } }).where(eq(organizations.id, org.id));
       await writeAudit(tx, {
@@ -105,7 +111,7 @@ export async function setIntakeSettings(input: z.input<typeof intakeInput>): Pro
         after,
       });
     });
-    revalidatePath("/admin/settings");
+    revalidatePath(`/admin/partners/${org.pid}`, "layout");
     return { ok: true };
   } catch (e) {
     return { ok: false, error: (e as Error).message };

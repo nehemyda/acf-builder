@@ -162,6 +162,13 @@
       "when": 1796683956120,
       "tag": "0022_one_website_per_client",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796938326470,
+      "tag": "0023_leads",
+      "breakpoints": true
     }
   ]
 }

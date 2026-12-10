@@ -114,6 +114,8 @@ export const clients = pgTable(
     contactName: text("contact_name"),
     contactEmail: text("contact_email"),
     contactPhone: text("contact_phone"),
+    /** Where the client came from: "manual" (added by staff) or "cc_form" (a lead from the partner's public CC form). */
+    source: text("source").$type<"manual" | "cc_form">().notNull().default("manual"),
     ...timestamps,
   },
   (t) => [index("clients_org_idx").on(t.organizationId), uniqueIndex("clients_org_customer_uq").on(t.organizationId, t.customerId)],

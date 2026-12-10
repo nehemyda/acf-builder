@@ -3,4 +3,4 @@
  * Apps import these from "@acfb/db" — never from "drizzle-orm" directly —
  * so only one drizzle-orm instance is ever in play.
  */
-export { and, asc, count, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, max, ne, or, sql } from "drizzle-orm";
+export { and, asc, count, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, max, ne, notInArray, or, sql, type SQL } from "drizzle-orm";

@@ -14,7 +14,7 @@ export function IntakeSettings({
   canEdit,
 }: {
   url: string;
-  value: { enabled: boolean; mode: "manual" | "auto"; minCompleteness: number };
+  value: { enabled: boolean; mode: "manual" | "auto"; minCompleteness: number; notifyOnStart: boolean };
   canEdit: boolean;
 }) {
   const router = useRouter();
@@ -47,6 +47,11 @@ export function IntakeSettings({
       <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" checked={v.enabled} disabled={!canEdit} onChange={(e) => setV({ ...v, enabled: e.target.checked })} />
         Public form is open (anyone with the link can start a website)
+      </label>
+
+      <label className={cn("flex items-center gap-2 text-sm", !v.enabled && "opacity-50")}>
+        <input type="checkbox" checked={v.notifyOnStart} disabled={!canEdit || !v.enabled} onChange={(e) => setV({ ...v, notifyOnStart: e.target.checked })} />
+        Notify the team when someone starts the form (a new lead), not only when they submit it
       </label>
 
       <fieldset className={cn("space-y-2 text-sm", !v.enabled && "opacity-50")} disabled={!canEdit || !v.enabled}>

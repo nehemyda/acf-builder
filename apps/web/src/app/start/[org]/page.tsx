@@ -63,7 +63,7 @@ export default async function StartPage({ params }: PageProps<"/start/[org]">) {
             : "Answer a few questions about your business and we'll design and build your website. It takes about 15 minutes; you can stop and continue later."}
         </p>
       </div>
-      {draft ? <CCFormWizard projectId={draft.project.id} initialAnswers={draft.answers} reviewNotes={[]} mode="guest" /> : <StartForm org={org.slug} />}
+      {draft ? <CCFormWizard projectId={draft.project.id} initialAnswers={draft.answers} reviewNotes={[]} mode="guest" /> : <StartForm org={org.pid} />}
     </div>
   );
 }

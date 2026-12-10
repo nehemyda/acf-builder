@@ -113,6 +113,8 @@ export interface IntakeSettings {
   mode: "manual" | "auto";
   /** Auto-start only when the form is at least this complete (%). */
   minCompleteness: number;
+  /** Tell the partner's staff as soon as someone starts the form (a new lead), not only when they submit. */
+  notifyOnStart: boolean;
 }
 
 export function readIntakeSettings(raw: Record<string, unknown> | null | undefined): IntakeSettings {
@@ -121,5 +123,6 @@ export function readIntakeSettings(raw: Record<string, unknown> | null | undefin
     enabled: raw?.publicIntake !== false,
     mode: raw?.intakeMode === "auto" ? "auto" : "manual",
     minCompleteness: Number.isFinite(n) && n >= 0 && n <= 100 ? n : 80,
+    notifyOnStart: raw?.intakeNotifyOnStart !== false,
   };
 }
