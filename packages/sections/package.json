@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./motion": "./assets/motion.js",
+    "./motion.css": "./assets/motion.css"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

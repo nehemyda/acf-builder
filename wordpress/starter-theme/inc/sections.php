@@ -22,7 +22,7 @@ function acfb_values($rows): array {
 function acfb_section_header(array $s, string $current_url = ''): void {
     $bg = $s['background'] ?? 'background';
     $variant = $s['variant'] ?? 'logo-left-cta';
-    $overlay = $variant === 'transparent-over-hero';
+    $overlay = $variant === 'transparent-over-hero' && !empty($s['_allow_overlay']);
     $centered = $variant === 'centered';
     $logo_id = $s['logo'] ?? 0;
     $logo = $logo_id
@@ -39,24 +39,24 @@ function acfb_section_header(array $s, string $current_url = ''): void {
     $nav = '';
     foreach ($items as $it) {
         $active = (int) $it->object_id === (int) get_queried_object_id() || (is_front_page() && (int) $it->object_id === (int) get_option('page_on_front'));
-        $nav .= sprintf('<a href="%s" class="%s">%s</a>', esc_url($it->url), esc_attr(acfb_cx('text-sm font-medium hover:opacity-100', $active ? 'opacity-100' : 'opacity-75')), esc_html($it->title));
+        $nav .= sprintf('<a href="%s" class="%s">%s</a>', esc_url($it->url), esc_attr(acfb_cx('whitespace-nowrap text-sm font-medium hover:opacity-100', $active ? 'opacity-100' : 'opacity-75')), esc_html($it->title));
     }
     $cta = $s['cta'] ?? null;
     ?>
     <header data-section-id="<?= esc_attr($s['section_id'] ?? 'sec_header') ?>" data-section-type="header" class="<?= esc_attr(acfb_cx('z-40 w-full', $overlay ? 'absolute inset-x-0 top-0 text-white' : acfb_cx('sticky top-0 border-b border-(--c-border)', $bg === 'primary' ? 'bg-(--c-primary) text-(--c-on-primary)' : 'bg-(--c-bg)/95 text-(--c-text) backdrop-blur'))) ?>">
-      <div class="<?= esc_attr(acfb_container_class(acfb_cx('flex h-18 items-center gap-6', $centered ? 'md:flex-col md:h-auto md:py-4 md:gap-3' : ''))) ?>">
+      <div class="<?= esc_attr(acfb_container_class(acfb_cx('flex h-18 items-center gap-6', $centered ? 'lg:flex-col lg:h-auto lg:py-4 lg:gap-3' : ''))) ?>">
         <a href="<?= esc_url(home_url('/')) ?>" class="shrink-0"><?= $logo ?></a>
-        <nav class="<?= esc_attr(acfb_cx('hidden flex-1 items-center gap-6 md:flex', $centered ? 'justify-center' : 'justify-end')) ?>"><?= $nav ?></nav>
-        <div class="ml-auto md:ml-0">
-          <div class="hidden items-center gap-4 md:flex">
+        <nav class="<?= esc_attr(acfb_cx('hidden flex-1 items-center gap-5 lg:flex xl:gap-6', $centered ? 'justify-center' : 'justify-end')) ?>"><?= $nav ?></nav>
+        <div class="ml-auto lg:ml-0">
+          <div class="hidden items-center gap-4 lg:flex">
             <?php if (!empty($s['show_phone']) && !empty($s['phone'])) : ?>
-              <a href="<?= esc_attr(acfb_tel($s['phone'])) ?>" class="flex items-center gap-1.5 text-sm font-semibold"><?= acfb_icon('phone', 16) ?> <?= acfb_e($s['phone']) ?></a>
+              <a href="<?= esc_attr(acfb_tel($s['phone'])) ?>" class="flex items-center gap-1.5 whitespace-nowrap text-sm font-semibold"><?= acfb_icon('phone', 16) ?> <?= acfb_e($s['phone']) ?></a>
             <?php endif; ?>
             <?php acfb_button($cta, $overlay ? 'dark' : $bg); ?>
           </div>
         </div>
-        <div class="ml-auto md:hidden">
-          <details class="relative md:hidden">
+        <div class="ml-auto lg:hidden">
+          <details class="relative lg:hidden">
             <summary class="list-none cursor-pointer p-2" aria-label="Menu"><?= acfb_icon('menu', 24) ?></summary>
             <div class="absolute right-0 z-50 mt-2 flex w-56 flex-col gap-3 rounded-(--radius) bg-(--c-bg) p-4 text-(--c-text) shadow-xl">
               <?= $nav ?>
@@ -530,26 +530,60 @@ function acfb_section_contact(array $s): void {
 function acfb_section_footer(array $s): void {
     $bg = $s['background'] ?? 'dark';
     $simple = ($s['variant'] ?? '') === 'simple';
-    $name = get_bloginfo('name'); ?>
-    <footer data-section-id="<?= esc_attr($s['section_id'] ?? 'sec_footer') ?>" data-section-type="footer" class="<?= esc_attr(acfb_cx('py-14', $bg === 'dark' ? 'bg-(--c-text) text-(--c-bg)' : ($bg === 'primary' ? 'bg-(--c-primary) text-(--c-on-primary)' : 'border-t border-(--c-border) bg-(--c-surface) text-(--c-text)'))) ?>">
+    $name = get_bloginfo('name');
+    $hours = is_array($s['hours'] ?? null) ? $s['hours'] : [];
+    $phone = $s['phone'] ?? '';
+    $tel = preg_replace('/[^+\d]/', '', (string) $phone);
+    $has_contact = !empty($s['address']) || $phone !== '' || !empty($s['email']); ?>
+    <footer data-section-id="<?= esc_attr($s['section_id'] ?? 'sec_footer') ?>" data-section-type="footer" class="<?= esc_attr(acfb_cx('py-14 md:py-16', $bg === 'dark' ? 'bg-(--c-dark) text-(--c-on-dark)' : ($bg === 'primary' ? 'bg-(--c-primary) text-(--c-on-primary)' : 'border-t border-(--c-border) bg-(--c-surface) text-(--c-text)'))) ?>">
       <div class="<?= esc_attr(acfb_container_class()) ?>">
-        <?php if (!$simple) : ?>
-          <div class="grid gap-10 md:grid-cols-[2fr_repeat(3,1fr)]">
-            <div>
-              <div class="font-(family-name:--font-heading) text-xl font-bold"><?= acfb_e($name) ?></div>
-              <?php if (!empty($s['about'])) : ?><p class="<?= esc_attr(acfb_cx('mt-3 max-w-xs text-sm', acfb_muted($bg))) ?>"><?= acfb_e($s['about']) ?></p><?php endif; ?>
+        <?php if (!empty($s['cta']['label'])) : ?>
+          <div class="<?= esc_attr(acfb_cx('mb-12 flex flex-col gap-6 border-b pb-12 md:flex-row md:items-end md:justify-between', acfb_on_color($bg) ? 'border-current/20' : 'border-(--c-border)')) ?>">
+            <div class="max-w-2xl font-(family-name:--font-heading) text-3xl leading-tight font-(--display-weight) md:text-5xl"><?= acfb_e(!empty($s['cta_heading']) ? $s['cta_heading'] : $name) ?></div>
+            <div class="flex flex-wrap items-center gap-4">
+              <?php acfb_button($s['cta'], $bg); ?>
+              <?php if ($phone !== '') : ?><a href="tel:<?= esc_attr($tel) ?>" class="text-lg font-semibold hover:underline"><?= acfb_e($phone) ?></a><?php endif; ?>
             </div>
+          </div>
+        <?php endif; ?>
+        <?php if (!$simple) : ?>
+          <div class="flex flex-col gap-12 lg:flex-row lg:gap-16">
+            <div class="lg:max-w-xs lg:shrink-0">
+              <div class="font-(family-name:--font-heading) text-2xl font-bold"><?= acfb_e($name) ?></div>
+              <?php if (!empty($s['about'])) : ?><p class="<?= esc_attr(acfb_cx('mt-3 text-sm leading-relaxed', acfb_muted($bg))) ?>"><?= acfb_e($s['about']) ?></p><?php endif; ?>
+            </div>
+            <div class="grid flex-1 grid-cols-2 gap-x-8 gap-y-10 md:grid-cols-[repeat(auto-fit,minmax(10rem,1fr))]">
             <?php foreach ($s['columns'] ?? [] as $c) : ?>
               <div>
                 <div class="mb-3 text-sm font-semibold uppercase tracking-wider"><?= acfb_e($c['title'] ?? '') ?></div>
                 <ul class="space-y-2 text-sm"><?php foreach ($c['links'] ?? [] as $l) : ?><li><a href="<?= esc_url(acfb_url($l['url'] ?? '/')) ?>" class="<?= esc_attr(acfb_cx('hover:underline', acfb_muted($bg))) ?>"><?= acfb_e($l['label'] ?? '') ?></a></li><?php endforeach; ?></ul>
               </div>
             <?php endforeach; ?>
+            <?php if ($has_contact) : ?>
+              <div class="col-span-2 md:col-span-1">
+                <div class="mb-3 text-sm font-semibold uppercase tracking-wider">Visit</div>
+                <ul class="<?= esc_attr(acfb_cx('space-y-2 text-sm', acfb_muted($bg))) ?>">
+                  <?php if (!empty($s['address'])) : ?><li class="whitespace-pre-line"><?= acfb_e($s['address']) ?></li><?php endif; ?>
+                  <?php if ($phone !== '') : ?><li><a href="tel:<?= esc_attr($tel) ?>" class="hover:underline"><?= acfb_e($phone) ?></a></li><?php endif; ?>
+                  <?php if (!empty($s['email'])) : ?><li><a href="mailto:<?= esc_attr($s['email']) ?>" class="break-all hover:underline"><?= acfb_e($s['email']) ?></a></li><?php endif; ?>
+                </ul>
+              </div>
+            <?php endif; ?>
+            <?php if ($hours) : ?>
+              <div class="col-span-2 md:col-span-1">
+                <div class="mb-3 text-sm font-semibold uppercase tracking-wider">Hours</div>
+                <ul class="<?= esc_attr(acfb_cx('space-y-2 text-sm', acfb_muted($bg))) ?>">
+                  <?php foreach ($hours as $h) : ?><li class="flex justify-between gap-4"><span><?= acfb_e($h['days'] ?? '') ?></span><span class="text-right"><?= acfb_e($h['time'] ?? '') ?></span></li><?php endforeach; ?>
+                </ul>
+              </div>
+            <?php endif; ?>
+            </div>
           </div>
         <?php else : ?>
           <div class="flex flex-col items-center gap-4 text-center">
             <div class="font-(family-name:--font-heading) text-xl font-bold"><?= acfb_e($name) ?></div>
             <?php if (!empty($s['about'])) : ?><p class="<?= esc_attr(acfb_cx('max-w-md text-sm', acfb_muted($bg))) ?>"><?= acfb_e($s['about']) ?></p><?php endif; ?>
+            <?php if ($has_contact) : ?><p class="<?= esc_attr(acfb_cx('text-sm', acfb_muted($bg))) ?>"><?= acfb_e(implode(' · ', array_filter([str_replace("\n", ', ', (string) ($s['address'] ?? '')), $phone, $s['email'] ?? '']))) ?></p><?php endif; ?>
           </div>
         <?php endif; ?>
         <?php if (!empty($s['social'])) : ?>

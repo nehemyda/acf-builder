@@ -16,7 +16,8 @@
     "db:studio": "pnpm --filter @acfb/db studio",
     "theme:build": "pnpm --filter @acfb/acf-compiler theme:build",
     "parity": "pnpm --filter @acfb/worker exec tsx --env-file=../../.env scripts/parity.ts",
-    "demo:seed": "pnpm --filter @acfb/web demo:seed"
+    "demo:seed": "pnpm --filter @acfb/web demo:seed",
+    "usage": "pnpm --filter @acfb/worker usage"
   },
   "devDependencies": {
     "@types/node": "^26.6.7",

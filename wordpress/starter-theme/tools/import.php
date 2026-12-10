@@ -15,9 +15,10 @@ if (!is_array($p)) { fwrite(STDERR, "Cannot read payload $path\n"); exit(1); }
 update_option('blogname', $p['site']['name']);
 update_option('blogdescription', '');
 
-update_field('field_acfb_design', $p['options']['acfb_design'], 'option');
-update_field('field_acfb_header', $p['options']['acfb_header'], 'option');
-update_field('field_acfb_footer', $p['options']['acfb_footer'], 'option');
+// Meta writes run wp_unslash(): slash first so backslashes survive (designed sections store layout JSON).
+update_field('field_acfb_design', wp_slash($p['options']['acfb_design']), 'option');
+update_field('field_acfb_header', wp_slash($p['options']['acfb_header']), 'option');
+update_field('field_acfb_footer', wp_slash($p['options']['acfb_footer']), 'option');
 
 $author = (int) (get_users(['role' => 'administrator', 'number' => 1, 'fields' => 'ID'])[0] ?? 0);
 $ids = [];
@@ -31,7 +32,7 @@ foreach ($p['pages'] as $pg) {
     else { $id = wp_insert_post($post, true); }
     if (is_wp_error($id)) { fwrite(STDERR, "Page {$pg['slug']}: " . $id->get_error_message() . "\n"); exit(1); }
 
-    update_field('field_acfb_page_sections', $pg['rows'], $id);
+    update_field('field_acfb_page_sections', wp_slash($pg['rows']), $id);
     update_post_meta($id, '_acfb_managed', 1);
     update_post_meta($id, 'rank_math_title', $pg['seoTitle']);
     update_post_meta($id, 'rank_math_description', $pg['seoDescription']);

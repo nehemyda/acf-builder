@@ -3,14 +3,15 @@
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { z } from "zod";
-import { and, approvals, db, designComments, designs, eq, isNull, projects, sql, writeAudit } from "@acfb/db";
-import { isAdmin, isStaff, type ProjectStatus } from "@acfb/shared";
-import { getAccessibleProject, requireUser, type CurrentUser } from "@/lib/session";
+import { and, approvals, db, designComments, designs, eq, projects, sql, writeAudit } from "@acfb/db";
+import { clientApprovalRequired } from "@acfb/db/settings";
+import { isAdmin, isStaff } from "@acfb/shared";
+import { applyCommentOp, commentExtras, commentOp, type CommentOp } from "@/lib/comment-ops";
+import { addCommentAs, approveDesignAs, approvePageAs, PRIORITIES, requestChangesAs } from "@/lib/review-core";
+import { getAccessibleProject, requireUser } from "@/lib/session";
 import { transitionProject } from "@/lib/temporal";
 
 type Result = { ok: true } | { ok: false; error: string };
-
-const COMMENTABLE: ProjectStatus[] = ["design_internal_review", "design_client_review", "design_revision"];
 
 async function ctx(projectId: string, designId?: string) {
   const u = await requireUser();
@@ -32,7 +33,11 @@ function done(projectId: string): Result {
   return { ok: true };
 }
 
-const fail = (e: unknown): Result => ({ ok: false, error: (e as Error).message });
+const fail = (e: unknown): Result => ({
+  ok: false,
+  // Name the field that failed (e.g. "drawing.strokes.1.points") instead of a bare "check the form".
+  error: e instanceof z.ZodError ? `Couldn't save: ${e.issues[0]?.path.join(".") || "input"} — ${e.issues[0]?.message ?? "invalid"}` : (e as Error).message,
+});
 
 /* ---------- Comments ---------- */
 
@@ -43,16 +48,27 @@ const commentInput = z.object({
   sectionId: z.string().max(60).nullable(),
   anchor: z.object({ xPct: z.number().min(0).max(100), yPct: z.number().min(0).max(100), viewport: z.number().int().min(200).max(4000) }).nullable(),
   body: z.string().trim().min(1).max(2000),
+  priority: z.enum(PRIORITIES).optional(),
+  ...commentExtras,
 });
 
 export async function addComment(input: z.input<typeof commentInput>): Promise<Result> {
   try {
-    const data = commentInput.parse(input);
-    const { u, p } = await ctx(data.projectId, data.designId);
-    if (!COMMENTABLE.includes(p.status)) return { ok: false, error: "Comments are closed for this stage." };
-    if (u.role === "client" && p.status !== "design_client_review") return { ok: false, error: "You can comment once the preview is shared with you." };
-    await db.insert(designComments).values({ ...data, authorId: u.id, round: p.revisionRound });
-    return done(p.id);
+    const { projectId, ...data } = commentInput.parse(input);
+    const { u, p } = await ctx(projectId, data.designId);
+    const r = await addCommentAs({ kind: "user", u }, p, data);
+    return r.ok ? done(p.id) : r;
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/** Edit, move the pin, delete or undo-delete one of your comments (Admins: any comment). */
+export async function changeComment(projectId: string, commentId: string, op: CommentOp): Promise<Result> {
+  try {
+    const { u, p } = await ctx(projectId);
+    const r = await applyCommentOp({ kind: "user", u }, p, z.string().uuid().parse(commentId), commentOp.parse(op));
+    return r.ok ? done(p.id) : r;
   } catch (e) {
     return fail(e);
   }
@@ -61,47 +77,37 @@ export async function addComment(input: z.input<typeof commentInput>): Promise<R
 export async function resolveComment(projectId: string, commentId: string, resolved: boolean): Promise<Result> {
   try {
     const { u, p } = await ctx(projectId);
-    if (!isStaff(u.role)) return { ok: false, error: "Only the agency team can resolve comments." };
-    await db
+    if (!isStaff(u.role)) return { ok: false, error: "Only the agency team can mark comments done." };
+    // "Mark as done" by hand: no design change is made (the AI only works on open comments).
+    const [row] = await db
       .update(designComments)
-      .set({ resolvedAt: resolved ? new Date() : null })
-      .where(and(eq(designComments.id, commentId), eq(designComments.projectId, p.id)));
+      .set(resolved ? { resolvedAt: new Date(), resolvedBy: u.id, resolvedInDesignId: null } : { resolvedAt: null, resolvedBy: null })
+      .where(and(eq(designComments.id, commentId), eq(designComments.projectId, p.id)))
+      .returning({ id: designComments.id, body: designComments.body });
+    if (row) {
+      await writeAudit(db, {
+        organizationId: p.organizationId,
+        actorType: "user",
+        actorId: u.id,
+        action: resolved ? "comment.marked_done" : "comment.reopened",
+        entityType: "project",
+        entityId: p.id,
+        after: { commentId: row.id, body: row.body.slice(0, 200) },
+      });
+    }
     return done(p.id);
   } catch (e) {
     return fail(e);
   }
 }
 
-/* ---------- Client approvals ---------- */
-
-async function approvedPages(designId: string): Promise<Set<string>> {
-  const rows = await db.query.approvals.findMany({ where: and(eq(approvals.targetId, designId), eq(approvals.kind, "design_page")) });
-  return new Set(rows.map((r) => r.pageSlug!).filter(Boolean));
-}
-
-function canApprove(u: CurrentUser) {
-  return u.role === "client" || isAdmin(u.role);
-}
+/* ---------- Client approvals (rules in lib/review-core.ts, shared with public review links) ---------- */
 
 export async function approvePage(projectId: string, designId: string, pageSlug: string): Promise<Result> {
   try {
     const { u, p } = await ctx(projectId, designId);
-    if (p.status !== "design_client_review") return { ok: false, error: "Pages can be approved while the design is in client review." };
-    if (!canApprove(u)) return { ok: false, error: "Only the client (or an Admin on their behalf) can approve." };
-    const d = await db.query.designs.findFirst({ where: eq(designs.id, designId) });
-    if (!d?.spec?.pages.some((pg) => pg.slug === pageSlug)) return { ok: false, error: "Unknown page" };
-    if ((await approvedPages(designId)).has(pageSlug)) return done(p.id);
-    await db.insert(approvals).values({
-      projectId: p.id,
-      kind: "design_page",
-      targetId: designId,
-      pageSlug,
-      decision: "approved",
-      byUserId: u.id,
-      onBehalfOf: u.role === "client" ? null : u.id,
-      ...(await clientMeta()),
-    });
-    return done(p.id);
+    const r = await approvePageAs({ kind: "user", u }, p, designId, pageSlug);
+    return r.ok ? done(p.id) : r;
   } catch (e) {
     return fail(e);
   }
@@ -110,23 +116,8 @@ export async function approvePage(projectId: string, designId: string, pageSlug:
 export async function approveDesign(projectId: string, designId: string): Promise<Result> {
   try {
     const { u, p } = await ctx(projectId, designId);
-    if (!canApprove(u)) return { ok: false, error: "Only the client (or an Admin on their behalf) can approve." };
-    const d = await db.query.designs.findFirst({ where: eq(designs.id, designId) });
-    const approved = await approvedPages(designId);
-    const missing = d?.spec?.pages.filter((pg) => !approved.has(pg.slug)).map((pg) => pg.title) ?? [];
-    if (missing.length) return { ok: false, error: `Approve every page first. Still to approve: ${missing.join(", ")}.` };
-    await db.insert(approvals).values({
-      projectId: p.id,
-      kind: "design_full",
-      targetId: designId,
-      decision: "approved",
-      byUserId: u.id,
-      onBehalfOf: u.role === "client" ? null : u.id,
-      note: `Design v${d?.version} approved`,
-      ...(await clientMeta()),
-    });
-    await transitionProject(p.id, { to: "design_approved", actorType: "user", actorId: u.id, actorRole: u.role, meta: { designId, version: d?.version } });
-    return done(p.id);
+    const r = await approveDesignAs({ kind: "user", u }, p, designId);
+    return r.ok ? done(p.id) : r;
   } catch (e) {
     return fail(e);
   }
@@ -135,32 +126,40 @@ export async function approveDesign(projectId: string, designId: string): Promis
 export async function requestDesignChanges(projectId: string, designId: string, note?: string): Promise<Result> {
   try {
     const { u, p } = await ctx(projectId, designId);
-    if (!canApprove(u)) return { ok: false, error: "Only the client (or an Admin on their behalf) can request changes." };
-    if (p.revisionRound >= p.revisionLimit) {
-      return { ok: false, error: `All ${p.revisionLimit} included revision rounds are used. Please contact your project manager.` };
-    }
-    const open = await db
-      .select({ id: designComments.id })
-      .from(designComments)
-      .where(and(eq(designComments.designId, designId), isNull(designComments.resolvedAt)));
-    if (open.length === 0) return { ok: false, error: "Add at least one comment on the preview first." };
+    const r = await requestChangesAs({ kind: "user", u }, p, designId, note);
+    return r.ok ? done(p.id) : r;
+  } catch (e) {
+    return fail(e);
+  }
+}
+
+/**
+ * Client approval OFF: an Admin approves the design in internal review and the WordPress build
+ * starts. The worker re-checks the setting when it writes the status.
+ */
+export async function approveAndBuild(projectId: string, designId: string): Promise<Result> {
+  try {
+    const { u, p } = await ctx(projectId, designId);
+    if (!isAdmin(u.role)) return { ok: false, error: "Admins only." };
+    if (p.status !== "design_internal_review") return { ok: false, error: "Approve & build is available in internal review." };
+    if ((await clientApprovalRequired(p.id)).required) return { ok: false, error: "Client approval is ON for this project. Send the preview to the client, or turn it off first." };
+    const d = await db.query.designs.findFirst({ where: eq(designs.id, designId) });
     await db.insert(approvals).values({
       projectId: p.id,
       kind: "design_full",
       targetId: designId,
-      decision: "changes_requested",
+      decision: "approved",
       byUserId: u.id,
-      onBehalfOf: u.role === "client" ? null : u.id,
-      note: note ?? `${open.length} comment(s)`,
+      onBehalfOf: u.id,
+      note: `Design v${d?.version} approved by ${u.name} (client approval off)`,
       ...(await clientMeta()),
     });
     await transitionProject(p.id, {
-      to: "design_revision",
+      to: "design_approved",
       actorType: "user",
       actorId: u.id,
       actorRole: u.role,
-      reason: note,
-      meta: { designId, openComments: open.length, round: p.revisionRound + 1 },
+      meta: { designId, version: d?.version, clientApproval: "off" },
     });
     return done(p.id);
   } catch (e) {

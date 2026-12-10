@@ -7,6 +7,7 @@ import { generateText, NoObjectGeneratedError, Output, type LanguageModel } from
 import { z } from "zod";
 import {
   BACKGROUNDS,
+  FONTS,
   PAGE_SECTION_TYPES,
   SECTION_FIELDS,
   SECTION_VARIANTS,
@@ -19,6 +20,8 @@ import {
 } from "@acfb/design-spec";
 import type { DesignInput } from "./input";
 import { starterDesign } from "./starter";
+import { imageLegend, sectionImageSet, type NoteImage } from "./engine/images";
+import { reviseComposed } from "./engine/revise";
 
 export interface AiUsageTotals {
   provider: "google";
@@ -33,23 +36,34 @@ export function aiConfigured(): boolean {
   return Boolean(process.env.GEMINI_API_KEY && process.env.AI_MODEL_DESIGN);
 }
 
+/** A screenshot (PNG bytes) or any image with its type (e.g. a client's attached JPEG). */
+export type PromptImage = Uint8Array | { data: Uint8Array; mediaType: string };
+const imagePart = (img: PromptImage) =>
+  img instanceof Uint8Array ? { type: "file" as const, data: img, mediaType: "image/png" } : { type: "file" as const, data: img.data, mediaType: img.mediaType };
+
 export class Session {
   readonly usage: AiUsageTotals;
   private model: LanguageModel;
   private started = Date.now();
-  /** fast = AI_MODEL_FAST (Flash) for quick checks and small fixes; default = AI_MODEL_DESIGN (Pro). */
-  constructor(opts: { fast?: boolean } = {}) {
+  private thinking: "low" | "medium" | "high" | undefined;
+  /**
+   * fast = AI_MODEL_FAST (Flash) for quick checks and small fixes; default = AI_MODEL_DESIGN (Pro).
+   * thinking = how much the model reasons before answering (billed as output tokens). "low" for
+   * scoring and judging; unset = the model's default (designing).
+   */
+  constructor(opts: { fast?: boolean; thinking?: "low" | "medium" | "high" } = {}) {
+    this.thinking = opts.thinking;
     const apiKey = process.env.GEMINI_API_KEY;
     const modelId = (opts.fast && process.env.AI_MODEL_FAST) || process.env.AI_MODEL_DESIGN;
     if (!apiKey || !modelId) throw new Error("Gemini is not configured (GEMINI_API_KEY / AI_MODEL_DESIGN in .env)");
     this.model = createGoogle({ apiKey })(modelId);
     this.usage = { provider: "google", model: modelId, inputTokens: 0, outputTokens: 0, calls: 0, durationMs: 0 };
   }
-  async object<T>(schema: z.ZodType<T>, system: string, prompt: string | { text: string; images: Uint8Array[] }): Promise<T> {
+  async object<T>(schema: z.ZodType<T>, system: string, prompt: string | { text: string; images: PromptImage[] }): Promise<T> {
     const content =
       typeof prompt === "string"
         ? prompt
-        : [{ type: "text" as const, text: prompt.text }, ...prompt.images.map((img) => ({ type: "file" as const, data: img, mediaType: "image/png" }))];
+        : [{ type: "text" as const, text: prompt.text }, ...prompt.images.map(imagePart)];
     this.usage.calls++;
     try {
       const res = await generateText({
@@ -58,6 +72,7 @@ export class Session {
         messages: [{ role: "user", content }],
         output: Output.object({ schema }),
         maxRetries: 2,
+        ...(this.thinking ? { providerOptions: { google: { thinkingConfig: { thinkingLevel: this.thinking } } } } : {}),
       });
       this.track(res.usage);
       return res.output as T;
@@ -74,6 +89,35 @@ export class Session {
       const fixed = repairToSchema(schema, raw);
       if (fixed.success) return fixed.data;
       throw new Error(`AI output did not match the schema: ${fixed.issues.slice(0, 5).join("; ")}`);
+    }
+  }
+  /**
+   * Free-form JSON (no schema-constrained decoding). For big node lists: constrained
+   * decoding with many optional enum fields made Gemini fill fields at random
+   * (e.g. hide:"desktop" everywhere) and drop content. Validate the result yourself.
+   */
+  async json(system: string, prompt: string | { text: string; images: PromptImage[] }): Promise<unknown> {
+    const content =
+      typeof prompt === "string"
+        ? prompt
+        : [{ type: "text" as const, text: prompt.text }, ...prompt.images.map(imagePart)];
+    this.usage.calls++;
+    const res = await generateText({
+      model: this.model,
+      system,
+      messages: [{ role: "user", content }],
+      maxRetries: 2,
+      providerOptions: { google: { responseMimeType: "application/json", ...(this.thinking ? { thinkingConfig: { thinkingLevel: this.thinking } } : {}) } },
+    });
+    this.track(res.usage);
+    const text = res.text.trim().replace(/^```(?:json)?\s*|\s*```$/g, "");
+    try {
+      return JSON.parse(text);
+    } catch {
+      const a = text.indexOf("{");
+      const b = text.lastIndexOf("}");
+      if (a >= 0 && b > a) return JSON.parse(text.slice(a, b + 1));
+      throw new Error("AI returned text that is not JSON");
     }
   }
   private track(u: { inputTokens?: number; outputTokens?: number } | undefined) {
@@ -170,7 +214,7 @@ function pageContentSchema(sections: { id: string; type: SectionType }[]) {
   return z.object(shape);
 }
 
-function briefJson(input: DesignInput) {
+export function briefJson(input: DesignInput) {
   return JSON.stringify(
     {
       ...input,
@@ -304,9 +348,15 @@ ${briefJson(input)}`,
 /* ---------- Revisions (client comments / self-review fixes) ---------- */
 
 export interface RevisionNote {
+  /** Reviewer comment id: the result reports back on each one (applied or not, and what changed). */
+  id?: string;
   pageSlug: string;
   sectionId?: string | null;
   note: string;
+  /** Screenshot of the pinned spot and images the reviewer attached ("make it look like this"). */
+  images?: NoteImage[];
+  /** Images attached to this comment that may be PLACED in the design ("use the attached photo"). */
+  attachedPhotos?: { assetId: string; name: string }[];
 }
 
 /**
@@ -314,23 +364,55 @@ export interface RevisionNote {
  * schemas that cover a whole page). Notes without a section are first routed
  * to the sections they concern. Sections nobody mentioned stay unchanged.
  */
-export async function reviseDesignWithAI(spec: DesignSpec, notes: RevisionNote[], input: DesignInput, opts: { fast?: boolean } = {}): Promise<GenerateResult & { summary: string[] }> {
+/** Adds the comments' images (if any) to a prompt, with a legend. */
+function withImages(text: string, images?: NoteImage[]): string | { text: string; images: PromptImage[] } {
+  if (!images?.length) return text;
+  return { text: `${text}${imageLegend(images)}`, images };
+}
+
+/** What happened to one reviewer comment in an AI revision. */
+export interface NoteOutcome {
+  done: boolean;
+  /** Short sentence for the client: what changed, or why it wasn't changed. */
+  change: string;
+}
+
+export async function reviseDesignWithAI(
+  spec: DesignSpec,
+  notes: RevisionNote[],
+  input: DesignInput,
+  opts: { fast?: boolean } = {},
+): Promise<GenerateResult & { summary: string[]; outcomes: Record<string, NoteOutcome> }> {
+  // Every note gets an id so the AI can report on it (comments pass their own).
+  notes = notes.map((n, i) => ({ ...n, id: n.id ?? `note${i + 1}` }));
+  const outcomes: Record<string, NoteOutcome> = {};
+  const setOutcome = (id: string | undefined, o: NoteOutcome) => {
+    if (id) outcomes[id] = o;
+  };
   const ai = new Session({ fast: opts.fast });
   const next: DesignSpec = JSON.parse(JSON.stringify(spec));
   const summary: string[] = [];
   const issues: SpecIssue[] = [];
   const photos = JSON.stringify(input.photos.map((p) => ({ assetId: p.assetId, tag: p.tag })));
   let tokenNotes: string[] = [];
+  let tokenNoteIds: string[] = [];
 
   for (const page of next.pages) {
     const list = notes.filter((n) => n.pageSlug === page.slug);
     if (list.length === 0) continue;
     const ids = new Set(page.sections.map((s) => s.id));
-    const perSection = new Map<string, string[]>();
-    const loose: string[] = [];
+    type Item = { id: string; note: string };
+    const perSection = new Map<string, Item[]>();
+    const noteImages = new Map<string, { id: string; images?: NoteImage[] }[]>();
+    const attachedPhotos = new Map<string, { assetId: string; name: string; noteId: string }[]>();
+    const loose: Item[] = [];
     for (const n of list) {
-      if (n.sectionId && ids.has(n.sectionId)) perSection.set(n.sectionId, [...(perSection.get(n.sectionId) ?? []), n.note]);
-      else loose.push(n.note);
+      const item = { id: n.id!, note: n.note };
+      if (n.sectionId && ids.has(n.sectionId)) {
+        perSection.set(n.sectionId, [...(perSection.get(n.sectionId) ?? []), item]);
+        if (n.images?.length) noteImages.set(n.sectionId, [...(noteImages.get(n.sectionId) ?? []), { id: n.id!, images: n.images }]);
+        if (n.attachedPhotos?.length) attachedPhotos.set(n.sectionId, [...(attachedPhotos.get(n.sectionId) ?? []), ...n.attachedPhotos.map((a) => ({ ...a, noteId: n.id! }))]);
+      } else loose.push(item);
     }
 
     // Route page-level notes (no pinned section) to sections and/or tokens.
@@ -339,18 +421,59 @@ export async function reviseDesignWithAI(spec: DesignSpec, notes: RevisionNote[]
         z.object({ sectionIds: z.array(z.enum([...ids] as [string, ...string[]])).max(6), changesColorsOrFonts: z.boolean() }),
         SYSTEM,
         `Which sections of the "${page.title}" page does this feedback concern? Also say if it asks to change site colors or fonts.
-Feedback:\n${loose.map((l) => `- ${l}`).join("\n")}
+Feedback:\n${loose.map((l) => `- ${l.note}`).join("\n")}
 Sections: ${page.sections.map((s) => `${s.id} (${s.type}: ${JSON.stringify(s.fields).slice(0, 120)})`).join("\n")}`,
       );
       for (const id of route.sectionIds) perSection.set(id, [...(perSection.get(id) ?? []), ...loose]);
-      if (route.changesColorsOrFonts) tokenNotes = [...tokenNotes, ...loose];
+      if (route.changesColorsOrFonts) {
+        tokenNotes = [...tokenNotes, ...loose.map((l) => l.note)];
+        tokenNoteIds = [...tokenNoteIds, ...loose.map((l) => l.id)];
+      }
+      if (!route.sectionIds.length && !route.changesColorsOrFonts) {
+        for (const l of loose) setOutcome(l.id, { done: false, change: "Couldn't tell which part of the page this is about — please place the pin on the exact spot." });
+      }
     }
 
     // Sections are independent: revise up to 4 at a time (self-review was the slowest step).
     const jobs = [...perSection];
-    const reviseOne = async ([id, sectionNotes]: [string, string[]]) => {
+    const reviseOne = async ([id, items]: [string, Item[]]) => {
       const idx = page.sections.findIndex((s) => s.id === id);
       const s = page.sections[idx]!;
+      const sectionNotes = items.map((i) => i.note);
+      const noteIds = items.map((i) => i.id);
+      /** Records the AI's per-comment report; comments it forgot get the section summary. */
+      const report = (applied: { id: string; done: boolean; change: string }[], fallback: string) => {
+        for (const it of items) {
+          const a = applied.find((x) => x.id === it.id);
+          setOutcome(it.id, a ? { done: a.done, change: a.change || fallback } : { done: true, change: fallback });
+        }
+      };
+      const failAll = (why: string) => {
+        for (const it of items) setOutcome(it.id, { done: false, change: `Not changed: ${why}` });
+      };
+      if (s.type === "composed") {
+        const r = await reviseComposed(ai, next, s.fields, s.background, sectionNotes, {
+          noteIds,
+          images: sectionImageSet(noteImages.get(id) ?? []),
+          pageTitle: page.title,
+          // Images the reviewer attached may be placed too (e.g. "use the attached photo here").
+          photos: [
+            ...input.photos.map((p) => `${p.assetId} (${p.tag ?? "other"}: ${p.name})`),
+            ...(attachedPhotos.get(id) ?? []).map((a) => `${a.assetId} (photo the reviewer attached to comment [${a.noteId}]: ${a.name} — use it when that comment asks for it)`),
+          ],
+          photoIds: new Set([...input.photos.map((p) => p.assetId), ...(attachedPhotos.get(id) ?? []).map((a) => a.assetId)]),
+          links: next.pages.map((p) => (p.slug === "home" ? "/" : `/${p.slug}`)),
+        });
+        if (r.fields) {
+          page.sections[idx] = { ...s, fields: r.fields } as PageSectionT;
+          summary.push(`${page.title} › ${s.fields.name}: ${sectionNotes.join("; ").slice(0, 180)}`);
+          report(r.applied, `Updated the “${s.fields.name}” section as asked.`);
+        } else {
+          issues.push({ level: "warning", path: `pages.${page.slug}.${id}`, message: `Could not apply feedback to this section: ${r.problems.join("; ").slice(0, 160)}` });
+          failAll("the AI couldn't produce a valid version of this section. The team will look at it.");
+        }
+        return;
+      }
       try {
         const out = await ai.object(
           z.object({
@@ -358,18 +481,29 @@ Sections: ${page.sections.map((s) => `${s.id} (${s.type}: ${JSON.stringify(s.fie
             background: z.enum(BACKGROUNDS),
             fields: SECTION_FIELDS[s.type],
             summary: z.string().max(200),
+            applied: z.array(z.object({ id: z.string(), done: z.boolean(), change: z.string() })),
           }),
           SYSTEM,
-          `Revise this "${s.type}" section on the "${page.title}" page. Do exactly what the feedback asks; keep everything else the same.
-Feedback:\n${sectionNotes.map((l) => `- ${l}`).join("\n")}
+          withImages(
+            `Revise this "${s.type}" section on the "${page.title}" page. Do exactly what the feedback asks; keep everything else the same.
+Feedback:\n${items.map((l) => `- [${l.id}] ${l.note}`).join("\n")}
+In "applied", report on each feedback id (${noteIds.join(", ")}): done or not, and one short sentence the client will read (what you changed, or why not). "done" is true ONLY if you changed the section for it; ignored, impossible or empty requests are done: false.
 
 Current section: ${JSON.stringify({ variant: s.variant, background: s.background, fields: s.fields })}
-Allowed variants: ${SECTION_VARIANTS[s.type].join(", ")}. Client photos you may use: ${photos}`,
+Allowed variants: ${SECTION_VARIANTS[s.type].join(", ")}. Client photos you may use: ${photos}${
+              attachedPhotos.get(id)?.length
+                ? `\nPhotos the reviewer attached (use {"assetId": "<id>"} when their comment asks for it): ${JSON.stringify(attachedPhotos.get(id)!.map((a) => ({ assetId: a.assetId, forComment: a.noteId, name: a.name })))}`
+                : ""
+            }`,
+            sectionImageSet(noteImages.get(id) ?? []),
+          ),
         );
         page.sections[idx] = { ...s, variant: out.variant, background: out.background, fields: out.fields } as PageSectionT;
         summary.push(`${page.title} › ${s.type}: ${out.summary}`);
+        report(out.applied.map((a) => ({ ...a, change: a.change.slice(0, 240) })), out.summary);
       } catch (e) {
         issues.push({ level: "warning", path: `pages.${page.slug}.${id}`, message: `Could not apply feedback to this section: ${(e as Error).message.slice(0, 160)}` });
+        failAll("the AI couldn't produce a valid version of this section. The team will look at it.");
       }
     };
     for (let i = 0; i < jobs.length; i += 4) await Promise.all(jobs.slice(i, i + 4).map(reviseOne));
@@ -377,9 +511,11 @@ Allowed variants: ${SECTION_VARIANTS[s.type].join(", ")}. Client photos you may 
 
   if (tokenNotes.length) {
     try {
-      next.tokens = await ai.object(Tokens, SYSTEM, `Update the site design tokens for this feedback. Change only what is asked.\nFeedback:\n${tokenNotes.map((l) => `- ${l}`).join("\n")}\nCurrent tokens: ${JSON.stringify(next.tokens)}`);
+      next.tokens = await reviseTokens(ai, next.tokens, tokenNotes);
       summary.push("Site colors / fonts updated");
+      for (const id of tokenNoteIds) if (!outcomes[id]?.done) setOutcome(id, { done: true, change: "Updated the site's colours / fonts." });
     } catch (e) {
+      for (const id of tokenNoteIds) if (!outcomes[id]) setOutcome(id, { done: false, change: "Not changed: the colours / fonts couldn't be updated. The team will look at it." });
       issues.push({ level: "warning", path: "tokens", message: `Could not update colors/fonts: ${(e as Error).message.slice(0, 160)}` });
     }
   }
@@ -387,9 +523,37 @@ Allowed variants: ${SECTION_VARIANTS[s.type].join(", ")}. Client photos you may 
   const res = validateSpec(next);
   if (!res.ok || !res.spec) {
     issues.push(...res.issues, { level: "warning", path: "", message: "Revision produced an invalid spec; kept the previous version" });
-    return { spec, issues, usage: ai.usage, summary };
+    // Nothing was kept: every comment stays open.
+    const none = Object.fromEntries(notes.map((n) => [n.id!, { done: false, change: "Not changed: the revision couldn't be saved. The team will look at it." }]));
+    return { spec, issues, usage: ai.usage, summary, outcomes: none };
   }
-  return { spec: res.spec, issues: [...issues, ...res.issues], usage: ai.usage, summary };
+  // Notes the AI never reached (e.g. a page that no longer exists) stay open.
+  for (const n of notes) if (!outcomes[n.id!]) setOutcome(n.id, { done: false, change: "Not changed: couldn't find this spot in the current design." });
+  return { spec: res.spec, issues: [...issues, ...res.issues], usage: ai.usage, summary, outcomes };
+}
+
+/**
+ * Changes colours/fonts from free-text feedback. Uses a small wire schema (the full Tokens
+ * schema with ~50 fonts is too big for Gemini); merged into the current tokens and validated.
+ */
+export async function reviseTokens(ai: Session, tokens: Tokens, notes: string[]): Promise<Tokens> {
+  const TokenWire = z.object({ colors: z.record(z.string(), z.string()), headingFont: z.string(), bodyFont: z.string() });
+  const out = await ai.object(
+    TokenWire,
+    SYSTEM,
+    `Update the site design tokens for this feedback. Change only what is asked; return every colour role.
+Feedback:\n${notes.map((l) => `- ${l}`).join("\n")}
+Current colours: ${JSON.stringify(tokens.colors)}
+Current fonts: ${tokens.fonts.heading} / ${tokens.fonts.body}. Allowed fonts: ${FONTS.join(", ")}`,
+  );
+  const colors = { ...tokens.colors } as Record<string, string | undefined>;
+  for (const [k, v] of Object.entries(out.colors)) if (k in colors && k !== "accentOnDark" && /^#[0-9a-fA-F]{6}$/.test(v)) colors[k] = v.toLowerCase();
+  const ok = (f: string) => (FONTS as readonly string[]).includes(f);
+  return {
+    ...tokens,
+    colors: colors as Tokens["colors"],
+    fonts: { heading: ok(out.headingFont) ? out.headingFont : tokens.fonts.heading, body: ok(out.bodyFont) ? out.bodyFont : tokens.fonts.body } as Tokens["fonts"],
+  };
 }
 
 /* ---------- Self-review (vision) ---------- */

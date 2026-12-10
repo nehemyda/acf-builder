@@ -13,7 +13,8 @@ import {
   type Answers,
 } from "@acfb/industries";
 import type { FieldReviewNote } from "@acfb/db/schema";
-import { saveDraft, submitForm } from "@/app/portal/actions";
+import { saveDraft, saveStaffContentEdit, submitForm } from "@/app/portal/actions";
+import { guestSaveDraft, guestSubmit } from "@/app/start/[org]/actions";
 import { Button, Card, ProgressBar } from "@/components/ui";
 import { cn } from "@/lib/utils";
 import { FieldInput } from "./field-input";
@@ -24,11 +25,21 @@ export function CCFormWizard({
   projectId,
   initialAnswers,
   reviewNotes,
+  mode = "client",
 }: {
   projectId: string;
   initialAnswers: Answers;
   reviewNotes: FieldReviewNote[];
+  /** "staff": edit after submission from the dashboard — no autosave; "Save changes" makes a new version.
+   *  "guest": the public form (/start/<agency>) — no account yet; access via the signed intake cookie. */
+  mode?: "client" | "staff" | "guest";
 }) {
+  const staffMode = mode === "staff";
+  const guest = mode === "guest";
+  const save_ = guest ? guestSaveDraft : saveDraft;
+  const [unsaved, setUnsaved] = useState(false);
+  const [staffSaved, setStaffSaved] = useState<{ version: number; changed: string[] } | null>(null);
+  const [staffSaving, startStaffSave] = useTransition();
   const router = useRouter();
   const [answers, setAnswers] = useState<Answers>(initialAnswers);
   const [stepIdx, setStepIdx] = useState(0);
@@ -47,10 +58,10 @@ export function CCFormWizard({
 
   // Debounced autosave (docs/03 §1).
   useEffect(() => {
-    if (!dirty.current) return;
+    if (!dirty.current || staffMode) return;
     setSave("saving");
     const t = setTimeout(async () => {
-      const res = await saveDraft(projectId, answers);
+      const res = await save_(projectId, answers);
       if (res.ok) {
         setSave("saved");
         setSaveErr(null);
@@ -60,10 +71,46 @@ export function CCFormWizard({
       }
     }, 1000);
     return () => clearTimeout(t);
-  }, [answers, projectId]);
+  }, [answers, projectId, staffMode, save_]);
+
+  // Staff mode: warn before leaving with unsaved edits.
+  useEffect(() => {
+    if (!staffMode || !unsaved) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [staffMode, unsaved]);
+
+  // Ctrl/Cmd+S saves (staff mode).
+  const saveRef = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    if (!staffMode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        saveRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [staffMode]);
+
+  const staffSave = () =>
+    startStaffSave(async () => {
+      setSubmitErr(null);
+      const r = await saveStaffContentEdit(projectId, answers);
+      if (!r.ok) return setSubmitErr(r.error);
+      setUnsaved(false);
+      setStaffSaved({ version: r.version, changed: r.changed });
+      router.refresh();
+    });
 
   const set = (id: string, v: AnswerValue) => {
     dirty.current = true;
+    if (staffMode) {
+      setUnsaved(true);
+      setStaffSaved(null);
+    }
     setAnswers((prev) => {
       const next = { ...prev, [id]: v };
       // Picking an industry pre-selects its recommended pages.
@@ -79,17 +126,56 @@ export function CCFormWizard({
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
+  useEffect(() => {
+    saveRef.current = () => {
+      if (unsaved && !staffSaving) staffSave();
+    };
+  });
+
   return (
+    <>
+    {staffMode && (
+      // Always-visible save bar (sticks under the app header while scrolling).
+      <div className="sticky top-[57px] z-10 -mx-4 mb-4 border-b border-border bg-surface/95 px-4 py-2.5 backdrop-blur">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-2 text-sm">
+            {staffSaving ? (
+              <span className="flex items-center gap-1.5 text-muted">
+                <Loader2 size={14} className="animate-spin" /> Saving…
+              </span>
+            ) : unsaved ? (
+              <span className="flex items-center gap-1.5 font-medium text-warning">
+                <span className="h-2 w-2 rounded-full bg-warning" /> Unsaved changes
+              </span>
+            ) : staffSaved ? (
+              <span className="flex items-center gap-1.5 text-success">
+                <Check size={14} /> Saved as version {staffSaved.version}
+                {staffSaved.changed.length ? ` · ${staffSaved.changed.length} field${staffSaved.changed.length === 1 ? "" : "s"} changed` : " · nothing changed"}
+              </span>
+            ) : (
+              <span className="text-muted">No changes yet</span>
+            )}
+            {submitErr && <span className="truncate text-danger">{submitErr}</span>}
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="hidden text-xs text-muted sm:inline">⌘S / Ctrl+S</span>
+            <Button size="sm" disabled={staffSaving || !unsaved} onClick={staffSave}>
+              {staffSaving ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />} Save changes
+            </Button>
+          </div>
+        </div>
+      </div>
+    )}
     <div className="grid gap-6 lg:grid-cols-[260px_1fr]">
       {/* Step list */}
-      <aside className="lg:sticky lg:top-20 lg:self-start">
+      <aside className={cn("lg:sticky lg:self-start", staffMode ? "lg:top-32" : "lg:top-20")}>
         <Card className="p-4">
           <div className="mb-1 flex items-center justify-between text-sm">
             <span className="font-medium">Completeness</span>
             <span className="font-semibold">{completeness.score}%</span>
           </div>
           <ProgressBar value={completeness.score} />
-          <div className="mt-2 flex h-4 items-center gap-1 text-xs text-muted">
+          <div className={cn("mt-2 flex h-4 items-center gap-1 text-xs text-muted", staffMode && "hidden")}>
             {save === "saving" && (
               <>
                 <Loader2 size={12} className="animate-spin" /> Saving…
@@ -140,7 +226,7 @@ export function CCFormWizard({
                 )}
               >
                 <span className="grid h-5 w-5 place-items-center rounded-full border border-border text-[10px]">✓</span>
-                Review & submit
+                {staffMode ? "Review & save" : "Review & submit"}
               </button>
             </li>
           </ol>
@@ -192,7 +278,7 @@ export function CCFormWizard({
           </Card>
         ) : (
           <Card className="p-6">
-            <h2 className="text-lg font-semibold">Review & submit</h2>
+            <h2 className="text-lg font-semibold">{staffMode ? "Review & save" : "Review & submit"}</h2>
             <p className="mt-1 text-sm text-muted">
               Your form is <strong>{completeness.score}%</strong> complete. You can submit once every required field (<span className="text-danger">*</span>) is filled
               in — but the more you add, the better your site.
@@ -220,6 +306,26 @@ export function CCFormWizard({
               </p>
             )}
             {submitErr && <p className="mt-4 text-sm text-danger">{submitErr}</p>}
+            {staffMode ? (
+              <div className="mt-6 space-y-3">
+                <Button disabled={staffSaving || !unsaved} onClick={staffSave}>
+                  {staffSaving ? "Saving…" : "Save changes"}
+                </Button>
+                {staffSaved && staffSaved.changed.length > 0 && (
+                  <p className="text-sm text-success">
+                    Saved as version {staffSaved.version}: {staffSaved.changed.slice(0, 8).join(", ")}
+                    {staffSaved.changed.length > 8 ? ` and ${staffSaved.changed.length - 8} more` : ""}.
+                  </p>
+                )}
+                <p className="text-xs text-muted">
+                  Saving keeps the project where it is. To put the changes on the existing design or WordPress site, use{" "}
+                  <a href={`/admin/projects/${projectId}`} className="font-medium text-primary hover:underline">
+                    Apply with AI
+                  </a>{" "}
+                  on the project page.
+                </p>
+              </div>
+            ) : (
             <Button
               className="mt-6"
               disabled={submitting || !canSubmit(completeness) || save === "saving"}
@@ -227,8 +333,13 @@ export function CCFormWizard({
                 startSubmit(async () => {
                   setSubmitErr(null);
                   // Make sure the latest answers are saved before freezing them.
-                  const saved = await saveDraft(projectId, answers);
+                  const saved = await save_(projectId, answers);
                   if (!saved.ok) return setSubmitErr(saved.error);
+                  if (guest) {
+                    const g = await guestSubmit(projectId);
+                    if (!g.ok) return setSubmitErr(g.error);
+                    return router.push(g.next);
+                  }
                   const res = await submitForm(projectId);
                   if (res && !res.ok) return setSubmitErr(res.error);
                   router.refresh();
@@ -237,6 +348,7 @@ export function CCFormWizard({
             >
               {submitting ? "Submitting…" : "Submit for review"}
             </Button>
+            )}
           </Card>
         )}
 
@@ -252,5 +364,6 @@ export function CCFormWizard({
         </div>
       </div>
     </div>
+    </>
   );
 }

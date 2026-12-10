@@ -1,0 +1,1 @@
+ALTER TABLE "site_environments" ADD COLUMN "wp_baseline" jsonb;

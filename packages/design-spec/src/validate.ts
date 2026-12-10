@@ -32,6 +32,23 @@ function fixContrast(fg: string, bg: string, min: number): string {
   return contrast(out, bg) >= min ? out : towardBlack ? "#111111" : "#ffffff";
 }
 
+/** `bg` with `fg` laid over it at `alpha` (sRGB approximation of the oklab mix, kept with a margin). */
+function tinted(fg: string, bg: string, alpha: number) {
+  const [f, b] = [rgb(fg), rgb(bg)];
+  return toHex([0, 1, 2].map((i) => f[i]! * alpha + b[i]! * (1 - alpha)) as [number, number, number]);
+}
+/** Strongest filled accent tint in the class map (shape.circle `/15`). */
+const OWN_TINT = 0.15;
+function readsOnOwnTint(fg: string, bg: string, min = 4.5) {
+  return contrast(fg, bg) >= min && contrast(fg, tinted(fg, bg, OWN_TINT)) >= min + 0.1;
+}
+/** Like fixContrast, but also readable over `bg` tinted with `fg` itself (decorative shapes behind labels). */
+function fixOnOwnTint(fg: string, bg: string, min = 4.5): string {
+  let c = fixContrast(fg, bg, min);
+  for (let i = 0; i < 8 && !readsOnOwnTint(c, bg, min); i++) c = fixContrast(c, tinted(c, bg, OWN_TINT), min + 0.1 + i * 0.1);
+  return c;
+}
+
 export interface SpecIssue {
   level: "error" | "warning";
   path: string;
@@ -42,7 +59,8 @@ export interface SpecIssue {
 export function fixTokenContrast(tokens: Tokens): { tokens: Tokens; fixes: SpecIssue[] } {
   const c = { ...tokens.colors };
   const fixes: SpecIssue[] = [];
-  const pairs: [keyof typeof c, keyof typeof c, number][] = [
+  type Req = Exclude<keyof typeof c, "dark" | "onDark" | "accentOnDark" | "button" | "onButton">;
+  const pairs: [Req, Req, number][] = [
     ["text", "background", 4.5],
     ["text", "surface", 4.5],
     ["textMuted", "background", 4.5],
@@ -63,6 +81,50 @@ export function fixTokenContrast(tokens: Tokens): { tokens: Tokens; fixes: SpecI
       c[fg] = fixContrast(c[fg], c[bg], min);
     }
     if (c[fg] !== before) fixes.push({ level: "warning", path: `tokens.colors.${fg}`, message: `Adjusted ${fg} ${before} → ${c[fg]} for contrast on ${bg}` });
+  }
+  // Primary labels can also sit on a primary-tinted shape (circle at 15%) on light sections.
+  for (const bg of ["background", "surface"] as const) {
+    const before = c.primary;
+    if (readsOnOwnTint(before, c[bg])) continue;
+    c.primary = fixOnOwnTint(before, c[bg]);
+    fixes.push({ level: "warning", path: "tokens.colors.primary", message: `Adjusted primary ${before} → ${c.primary} for contrast on accent shapes` });
+    if (contrast(c.primaryContrast, c.primary) < 4.5) {
+      c.primaryContrast = contrast("#ffffff", c.primary) >= contrast("#111111", c.primary) ? "#ffffff" : "#111111";
+    }
+  }
+  // "tint" panels are primary mixed 8% into the background (sections/tokens.ts --c-tint); with a very
+  // dark primary they get dark enough to sink muted text (QA: 4.26:1). Approximate the oklab mix in
+  // sRGB and keep a small margin.
+  {
+    const [p, b] = [rgb(c.primary), rgb(c.background)];
+    const tint = toHex([0, 1, 2].map((i) => Math.round(p[i]! * 0.08 + b[i]! * 0.92)) as [number, number, number]);
+    for (const fg of ["text", "textMuted"] as const) {
+      const before = c[fg];
+      if (contrast(before, tint) < 4.7) {
+        c[fg] = fixContrast(before, tint, 4.7);
+        fixes.push({ level: "warning", path: `tokens.colors.${fg}`, message: `Adjusted ${fg} ${before} → ${c[fg]} for contrast on tint panels` });
+      }
+    }
+  }
+  // Separate button fill: its label must read at 4.5:1 (black or white, whichever reads better).
+  if (c.button) {
+    const on = c.onButton ?? c.primaryContrast;
+    c.onButton = contrast(on, c.button) >= 4.5 ? on : contrast("#ffffff", c.button) >= contrast("#111111", c.button) ? "#ffffff" : "#111111";
+  } else {
+    delete c.onButton;
+  }
+  // v2 anchor surface: its text must read at 4.5:1 (light or dark, whichever the AI picked).
+  if (c.dark) {
+    const before = c.onDark;
+    const on = c.onDark ?? c.background;
+    c.onDark = contrast(on, c.dark) >= 4.5 ? on : fixContrast(on, c.dark, 4.5);
+    if (before && c.onDark !== before) fixes.push({ level: "warning", path: "tokens.colors.onDark", message: `Adjusted onDark ${before} → ${c.onDark} for contrast on dark` });
+    // A light button colour (e.g. yellow) usually IS the accent on dark panels.
+    // Accent text also sits on accent-tinted shapes (circle = accent at 15%, sections composed-classes),
+    // so it must read on dark AND on dark + its own 15% tint (QA: 4.08:1 on a circle).
+    c.accentOnDark = c.button && readsOnOwnTint(c.button, c.dark) ? c.button : fixOnOwnTint(c.primary, c.dark);
+  } else {
+    delete c.accentOnDark;
   }
   return { tokens: { ...tokens, colors: c }, fixes };
 }
@@ -124,7 +186,8 @@ export function validateSpec(input: unknown): ValidationResult {
     }
     // Back-to-back identical section types look repetitive.
     page.sections.forEach((s, i) => {
-      if (i > 0 && page.sections[i - 1]!.type === s.type) {
+      // Designed (composed) sections each have their own layout; the critic checks their rhythm visually.
+      if (i > 0 && s.type !== "composed" && page.sections[i - 1]!.type === s.type) {
         issues.push({ level: "warning", path: `pages[${pi}].${s.id}`, message: `Two "${s.type}" sections in a row on ${page.title}` });
       }
     });

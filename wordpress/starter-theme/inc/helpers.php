@@ -23,35 +23,93 @@ function acfb_tokens(): array {
             'secondary' => $c['secondary'] ?? '#7FD1C7', 'accent' => $c['accent'] ?? '#F2B544',
             'background' => $c['background'] ?? '#FFFFFF', 'surface' => $c['surface'] ?? '#F5F8FA',
             'text' => $c['text'] ?? '#14262E', 'textMuted' => $c['text_muted'] ?? '#4F6470', 'border' => $c['border'] ?? '#DCE7EA',
+            'dark' => $c['dark'] ?? '', 'onDark' => $c['on_dark'] ?? '', 'accentOnDark' => $c['accent_on_dark'] ?? '',
+            'button' => $c['button'] ?? '', 'onButton' => $c['on_button'] ?? '',
         ],
-        'fonts' => ['heading' => $d['fonts']['heading'] ?? 'Inter', 'body' => $d['fonts']['body'] ?? 'Inter'],
+        'fonts' => ['heading' => $d['fonts']['heading'] ?? 'Inter', 'body' => $d['fonts']['body'] ?? 'Inter', 'accent' => $d['fonts']['accent'] ?? ''],
         'radius' => $d['radius'] ?? 'md',
         'spacing' => $d['spacing'] ?? 'comfortable',
         'buttonStyle' => $d['button_style'] ?? 'solid',
         'imageStyle' => $d['image_style'] ?? 'rounded',
+        'displayWeight' => $d['display_weight'] ?? '',
+        'displayCase' => $d['display_case'] ?? '',
+        'mask' => $d['mask'] ?? '',
+        'motion' => $d['motion'] ?? '',
     ];
     return $t;
 }
 
-/** Same variables as tokensToCssVars() in packages/sections/src/tokens.ts. */
+/** Same variables as tokensToCssVars() in packages/sections/src/tokens.ts (tables: inc/design-tables.php, generated). */
 function acfb_css_vars(): string {
     $t = acfb_tokens();
     $c = $t['colors'];
-    $radius = ['none' => '0px', 'sm' => '4px', 'md' => '10px', 'lg' => '18px', 'full' => '28px'][$t['radius']] ?? '10px';
+    $tables = require __DIR__ . '/design-tables.php';
+    $radius = $tables['radius'][$t['radius']] ?? '10px';
     $space = ['compact' => '3.5rem', 'comfortable' => '5rem', 'spacious' => '7rem'][$t['spacing']] ?? '5rem';
+    $mask = $t['mask'] && isset($tables['masks'][$t['mask']]) ? $tables['masks'][$t['mask']] : ['r' => 'var(--radius)', 'clip' => 'none'];
+    $motion = $tables['motion'][$t['motion'] ?: 'calm'] ?? $tables['motion']['calm'];
+    $sp = $tables['sectionSpace'][$t['spacing']] ?? $tables['sectionSpace']['comfortable'];
+    $pill = $t['buttonStyle'] === 'pill' || in_array($t['mask'], ['pill', 'arch', 'circle'], true);
     $vars = [
         '--c-primary' => $c['primary'], '--c-on-primary' => $c['primaryContrast'], '--c-secondary' => $c['secondary'],
+        '--c-btn' => $c['button'] ?: $c['primary'], '--c-on-btn' => $c['onButton'] ?: $c['primaryContrast'],
         '--c-accent' => $c['accent'], '--c-bg' => $c['background'], '--c-surface' => $c['surface'], '--c-text' => $c['text'],
         '--c-muted' => $c['textMuted'], '--c-border' => $c['border'],
+        '--c-dark' => $c['dark'] ?: $c['text'],
+        '--c-on-dark' => $c['onDark'] ?: $c['background'],
+        '--c-accent-on-dark' => $c['accentOnDark'] ?: ($c['onDark'] ?: $c['background']),
+        '--c-tint' => 'color-mix(in oklab, ' . $c['primary'] . ' 8%, ' . $c['background'] . ')',
         '--font-heading' => '"' . $t['fonts']['heading'] . '", ui-sans-serif, system-ui, sans-serif',
         '--font-body' => '"' . $t['fonts']['body'] . '", ui-sans-serif, system-ui, sans-serif',
+        '--font-accent' => '"' . ($t['fonts']['accent'] ?: $t['fonts']['heading']) . '", ui-serif, Georgia, serif',
+        '--display-weight' => $t['displayWeight'] ?: '700',
+        '--display-case' => $t['displayCase'] === 'upper' ? 'uppercase' : 'none',
         '--radius' => $radius,
-        '--btn-radius' => $t['buttonStyle'] === 'pill' ? '999px' : $radius,
+        '--btn-radius' => $pill ? '999px' : (in_array($t['mask'], ['sharp', 'cut'], true) ? '2px' : ($tables['btnRadius'][$t['radius']] ?? '6px')),
+        '--mask-r' => $mask['r'],
+        '--mask-clip' => $mask['clip'],
         '--sp-section' => $space,
+        '--sp-xs' => $sp['xs'], '--sp-sm' => $sp['sm'], '--sp-md' => $sp['md'], '--sp-lg' => $sp['lg'], '--sp-xl' => $sp['xl'],
+        '--m-dur' => $motion['dur'],
+        '--m-dist' => $motion['dist'],
     ];
     $out = '';
     foreach ($vars as $k => $v) $out .= $k . ':' . preg_replace('/[;{}<>]/', '', (string) $v) . ';';
     return $out;
+}
+
+/** Same URL as googleFontsUrl() in packages/design-spec/src/fonts.ts: only weights each family has. */
+function acfb_google_fonts_url(array $fonts): string {
+    $meta = (require __DIR__ . '/design-tables.php')['fonts'];
+    $q = [];
+    foreach (array_unique($fonts) as $f) {
+        $m = $meta[$f] ?? ['w' => [400, 700], 'i' => false];
+        $name = str_replace('%20', '+', rawurlencode($f));
+        if (empty($m['i'])) {
+            $q[] = 'family=' . $name . ':wght@' . implode(';', $m['w']);
+        } else {
+            $tuples = array_merge(array_map(fn ($w) => '0,' . $w, $m['w']), ['1,400']);
+            $q[] = 'family=' . $name . ':ital,wght@' . implode(';', $tuples);
+        }
+    }
+    return 'https://fonts.googleapis.com/css2?' . implode('&', $q) . '&display=swap';
+}
+
+/** Same rule as pageAllowsOverlay() in packages/sections/src/render.tsx. */
+function acfb_page_allows_overlay(): bool {
+    if (!function_exists('get_field') || !is_singular()) return false;
+    $rows = get_field('page_sections') ?: [];
+    $first = $rows[0] ?? null;
+    if (!$first) return false;
+    $layout = $first['acf_fc_layout'] ?? '';
+    if ($layout === 'hero') return ($first['variant'] ?? '') === 'full-bg-image';
+    if ($layout === 'composed') {
+        if (in_array($first['background'] ?? '', ['dark', 'primary'], true)) return true;
+        foreach (json_decode((string) ($first['nodes_json'] ?? ''), true) ?: [] as $n) {
+            if (($n['type'] ?? '') === 'image' && in_array($n['variant'] ?? '', ['scrim', 'scrim-side'], true)) return true;
+        }
+    }
+    return false;
 }
 
 /* ---------- Links ---------- */
@@ -75,7 +133,7 @@ function acfb_bg_class(string $bg): string {
         'background' => 'bg-(--c-bg) text-(--c-text)',
         'surface' => 'bg-(--c-surface) text-(--c-text)',
         'primary' => 'bg-(--c-primary) text-(--c-on-primary)',
-        'dark' => 'bg-(--c-text) text-(--c-bg)',
+        'dark' => 'bg-(--c-dark) text-(--c-on-dark)',
     ][$bg] ?? 'bg-(--c-bg) text-(--c-text)';
 }
 /** Same rule as muted() in primitives.tsx: full-strength text on the primary color (WCAG AA). */
@@ -94,7 +152,7 @@ function acfb_section_open(string $id, string $type, string $bg, string $class =
 }
 
 function acfb_container_class(string $class = '', bool $narrow = false): string {
-    return acfb_cx('mx-auto w-full px-5 sm:px-8', $narrow ? 'max-w-3xl' : 'max-w-6xl', $class);
+    return acfb_cx('mx-auto w-full px-5 sm:px-8', $narrow ? 'max-w-3xl' : 'max-w-7xl', $class);
 }
 
 function acfb_eyebrow(?string $text, string $bg): void {
@@ -122,10 +180,10 @@ function acfb_section_head(?string $title, ?string $intro, string $bg, bool $cen
 function acfb_button($cta, string $bg, string $kind = 'primary'): void {
     if (!is_array($cta) || empty($cta['label'])) return;
     $style = acfb_tokens()['buttonStyle'];
-    $base = 'inline-flex items-center justify-center rounded-(--btn-radius) px-6 py-3 text-base font-semibold transition-opacity hover:opacity-90';
+    $base = 'inline-flex items-center justify-center whitespace-nowrap rounded-(--btn-radius) px-6 py-3 text-[0.9375rem] font-semibold transition-opacity hover:opacity-90';
     if ($kind === 'primary') {
         if (acfb_on_color($bg)) $cls = 'bg-(--c-bg) text-(--c-text)';
-        else $cls = $style === 'outline' ? 'border-2 border-(--c-primary) text-(--c-primary)' : 'bg-(--c-primary) text-(--c-on-primary)';
+        else $cls = $style === 'outline' ? 'border-2 border-(--c-primary) text-(--c-primary)' : 'bg-(--c-btn) text-(--c-on-btn)';
     } else {
         $cls = acfb_on_color($bg) ? 'border-2 border-current' : 'border-2 border-(--c-border) text-(--c-text) bg-transparent';
     }

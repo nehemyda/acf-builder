@@ -32,10 +32,12 @@ export interface DesignInput {
   testimonials: { quote: string; name?: string; source?: string; rating?: number }[];
   faqs: { question: string; answer?: string }[];
   suggestFaqs: boolean;
-  /** Industry-specific answers (dental.*, restaurant.*, law.*), raw. */
+  /** Industry-specific answers (dental.*, restaurant.*, law.*, spa.*), raw. */
   industry: Record<string, unknown>;
   social: { platform: string; url: string }[];
   photos: Photo[];
+  /** "Keep my current website design": rebuild this site's look with new content (no design review). */
+  clone?: { url: string };
   /** Answer keys the client asked AI to write. */
   aiWrite: string[];
 }
@@ -102,6 +104,16 @@ export function buildDesignInput(a: Answers): DesignInput {
       if (![...have].some((h) => h.includes(label.toLowerCase()))) services.push({ name: label, description: undefined, price: undefined });
     }
   }
+  if (industryKey === "spa" && Array.isArray(a["spa.categories"])) {
+    // Treatment types count as services when the detailed list doesn't already cover them.
+    const labels = new Map(ind?.questions.find((q) => q.id === "spa.categories")?.options?.map((o) => [o.value, o.label]) ?? []);
+    const have = services.map((s) => `${s.name} ${s.description ?? ""}`.toLowerCase());
+    for (const v of a["spa.categories"] as string[]) {
+      const label = labels.get(v) ?? v;
+      const stem = label.toLowerCase().replace(/s$/, "").split(" ")[0]!;
+      if (!have.some((h) => h.includes(stem))) services.push({ name: label, description: undefined, price: undefined });
+    }
+  }
   const team = rows(a["content.team"]).map((r) => ({ name: str(r.name) ?? "", role: str(r.role), bio: str(r.bio), credentials: str(r.credentials) }));
   if (industryKey === "law") {
     for (const r of rows(a["law.attorneys"])) {
@@ -151,5 +163,6 @@ export function buildDesignInput(a: Answers): DesignInput {
     social: rows(a["extras.social"]).map((r) => ({ platform: str(r.platform) ?? "", url: str(r.url) ?? "" })).filter((s) => s.url),
     photos,
     aiWrite,
+    clone: a["site.mode"] === "clone" && typeof a["site.cloneUrl"] === "string" && a["site.cloneUrl"].trim() ? { url: a["site.cloneUrl"].trim() } : undefined,
   };
 }

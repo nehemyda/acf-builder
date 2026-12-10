@@ -48,15 +48,59 @@ function tokensFor(input: DesignInput, preset: IndustryPreset): Tokens {
   };
 }
 
-function primaryCta(input: DesignInput, hasContact: boolean) {
-  const g = input.goals.main;
-  if (input.goals.bookingUrl && (g === "bookings" || g === "online_orders")) {
-    return { label: g === "online_orders" ? "Order online" : "Book now", url: input.goals.bookingUrl };
-  }
-  if (g === "phone_calls" && input.business.phone) return { label: `Call ${input.business.phone}`.slice(0, 30), url: `tel:${input.business.phone.replace(/[^+\d]/g, "")}` };
-  const label = input.business.industry === "law" ? "Free consultation" : input.business.industry === "restaurant" ? "Reserve a table" : "Book appointment";
-  return { label, url: hasContact ? "/contact" : "/" };
+/**
+ * The site's main button (header, closing CTA) follows the client's main goal from the CC form
+ * ("goals.main"), not just the industry: a walk-in café that wants visits gets "Get directions",
+ * not "Reserve a table".
+ */
+/** The closing line used on the CTA band and above the footer. */
+export function closingLine(b: DesignInput["business"]): string {
+  const line =
+    b.industry === "law"
+      ? "Talk to an attorney today"
+      : b.industry === "restaurant"
+        ? "Come hungry. Leave happy."
+        : b.industry === "spa"
+          ? "Make time to slow down."
+          : b.industry === "trades"
+            ? "Need it fixed? We'll be there."
+            : b.industry === "nonprofit"
+              ? "Your gift goes to work today."
+              : `Ready to visit ${b.name}?`;
+  return line.slice(0, 80);
 }
+
+export function primaryCta(input: DesignInput, hasContact: boolean): { label: string; url: string } {
+  const g = input.goals.main;
+  const b = input.business;
+  const contact = hasContact ? "/contact" : "/";
+  const booking = b.industry === "law" ? "Free consultation" : b.industry === "restaurant" ? "Reserve a table" : b.industry === "spa" ? "Book a treatment" : b.industry === "trades" ? "Get a free estimate" : b.industry === "nonprofit" ? "Donate now" : "Book appointment";
+  switch (g) {
+    case "bookings":
+      return { label: input.goals.bookingUrl ? (b.industry === "restaurant" ? "Reserve a table" : "Book now") : booking, url: input.goals.bookingUrl ?? contact };
+    case "online_orders":
+      return input.goals.bookingUrl ? { label: "Order online", url: input.goals.bookingUrl } : { label: "Order now", url: contact };
+    case "phone_calls":
+      if (b.phone) return { label: `Call ${b.phone}`.slice(0, 30), url: `tel:${b.phone.replace(/[^+\d]/g, "")}` };
+      return { label: "Call us", url: contact };
+    case "visit_location":
+      if (b.address) {
+        const q = encodeURIComponent(`${b.name}, ${b.address.replace(/\n+/g, ", ")}`);
+        return { label: "Get directions", url: `https://www.google.com/maps/search/?api=1&query=${q}`.slice(0, 300) };
+      }
+      return { label: "Visit us", url: contact };
+    case "donations": {
+      const url = typeof input.industry["nonprofit.donateUrl"] === "string" ? (input.industry["nonprofit.donateUrl"] as string) : undefined;
+      return { label: "Donate now", url: url ?? input.goals.bookingUrl ?? (slugs(input).has("donate") ? "/donate" : contact) };
+    }
+    case "contact_form_leads":
+      return { label: b.industry === "law" ? "Free consultation" : "Get in touch", url: contact };
+    default:
+      return { label: booking, url: contact };
+  }
+}
+
+const slugs = (input: DesignInput) => new Set(input.pages.map((p) => p.slug));
 
 export function starterDesign(input: DesignInput): DesignSpec {
   const preset = PRESETS[input.business.industry] ?? PRESETS.dental!;
@@ -128,7 +172,7 @@ export function starterDesign(input: DesignInput): DesignSpec {
           };
         }
         return {
-          title: b.industry === "law" ? "Practice areas" : b.industry === "restaurant" ? "What we offer" : "Our services",
+          title: b.industry === "law" ? "Practice areas" : b.industry === "restaurant" ? "What we offer" : b.industry === "spa" ? "Treatments" : "Our services",
           items: services.length >= 2 ? services : [...services, { title: "More services", text: N("another service"), image: { query: `${b.industryLabel} service`, alt: "Service" } }],
         };
       case "about_split":
@@ -143,8 +187,8 @@ export function starterDesign(input: DesignInput): DesignSpec {
       case "stats": {
         const items = [
           b.founded ? { value: String(b.founded), label: "Established" } : null,
-          input.team.length ? { value: String(input.team.length), label: b.industry === "law" ? "Attorneys" : "Team members" } : null,
-          input.services.length ? { value: String(input.services.length), label: b.industry === "law" ? "Practice areas" : "Services" } : null,
+          input.team.length ? { value: String(input.team.length), label: b.industry === "law" ? "Attorneys" : b.industry === "spa" ? "Therapists" : "Team members" } : null,
+          input.services.length ? { value: String(input.services.length), label: b.industry === "law" ? "Practice areas" : b.industry === "spa" ? "Treatments" : "Services" } : null,
         ].filter(Boolean) as { value: string; label: string }[];
         while (items.length < 2) items.push({ value: "—", label: N("a key number") });
         return { items: items.slice(0, 4) };
@@ -152,7 +196,7 @@ export function starterDesign(input: DesignInput): DesignSpec {
       case "testimonials":
         return { title: "What our clients say", items: testimonials.length ? testimonials : [{ quote: N("a real client review"), name: "—" }] };
       case "team":
-        return { title: b.industry === "law" ? "Our attorneys" : "Meet the team", items: undefined, members: team.length ? team : [{ name: N("team member"), role: "" }] } as Section<"team">["fields"];
+        return { title: b.industry === "law" ? "Our attorneys" : b.industry === "spa" ? "Meet our therapists" : "Meet the team", items: undefined, members: team.length ? team : [{ name: N("team member"), role: "" }] } as Section<"team">["fields"];
       case "gallery": {
         const imgs = Array.from({ length: 6 }, (_, i) => photos.pick(["product", "location", "other"], preset.imageQueries.gallery, `${b.name} photo ${i + 1}`));
         return { title: "Gallery", images: imgs };
@@ -176,7 +220,7 @@ export function starterDesign(input: DesignInput): DesignSpec {
         return { title: "Frequently asked questions", items: faqs.length >= 2 ? faqs : [...faqs, { question: N("a common question").slice(0, 140), answer: N("its answer") }, { question: N("another question").slice(0, 140), answer: N("its answer") }].slice(0, Math.max(2, faqs.length)) };
       case "cta_banner":
         return {
-          title: b.industry === "law" ? "Talk to an attorney today" : b.industry === "restaurant" ? "Come hungry. Leave happy." : `Ready to visit ${b.name}?`.slice(0, 80),
+          title: closingLine(b),
           text: b.phone ? `Call ${b.phone} or reach us online.` : undefined,
           cta,
           image: variant === "image-bg" ? photos.pick(["product", "location"], preset.imageQueries.hero, b.name) : undefined,
@@ -193,6 +237,9 @@ export function starterDesign(input: DesignInput): DesignSpec {
           showForm: true,
           bookingUrl: input.goals.bookingUrl,
         };
+      case "composed":
+        // Designed sections only come from the AI engine; the starter never plans one.
+        return { name: pageTitle, role: "other", container: "contained", pad: "lg", nodes: [{ id: "n1", parent: null, type: "heading", text: pageTitle, size: "h2" }] };
     }
   }
 
@@ -243,16 +290,12 @@ export function starterDesign(input: DesignInput): DesignSpec {
         background: "dark",
         fields: {
           about: clip(b.tagline ?? b.about, 200),
-          columns: [
-            { title: "Pages", links: input.pages.slice(0, 8).map((p) => ({ label: p.title, url: p.slug === "home" ? "/" : `/${p.slug}` })) },
-            {
-              title: "Contact",
-              links: [
-                ...(b.phone ? [{ label: b.phone.slice(0, 40), url: `tel:${b.phone.replace(/[^+\d]/g, "")}` }] : []),
-                ...(b.email ? [{ label: b.email.slice(0, 40), url: `mailto:${b.email}` }] : []),
-              ],
-            },
-          ],
+          // No closing band by default: every page already ends with its own call to action.
+          address: clip(b.address, 200),
+          phone: clip(b.phone, 30),
+          email: clip(b.email, 120),
+          hours: b.hours.slice(0, 7).map((h) => ({ days: h.days.slice(0, 40), time: h.time.slice(0, 40) })),
+          columns: [{ title: "Explore", links: input.pages.slice(0, 8).map((p) => ({ label: p.title.slice(0, 40), url: p.slug === "home" ? "/" : `/${p.slug}` })) }],
           social: input.social
             .map((s) => ({ platform: socialPlatform(s.platform), url: s.url }))
             .filter((s): s is { platform: NonNullable<ReturnType<typeof socialPlatform>>; url: string } => Boolean(s.platform))

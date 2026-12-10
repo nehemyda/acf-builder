@@ -11,10 +11,12 @@ export function Header({
   pages,
   currentSlug,
   logoUrl,
-}: Props<"header"> & { pages: { slug: string; title: string }[]; currentSlug: string; logoUrl?: string }) {
+  allowOverlay = true,
+}: Props<"header"> & { pages: { slug: string; title: string }[]; currentSlug: string; logoUrl?: string; allowOverlay?: boolean }) {
   const f = s.fields;
   const bg = s.background as Bg;
-  const overlay = s.variant === "transparent-over-hero";
+  // A transparent header needs a dark/photo top section; otherwise white text would vanish (same rule in PHP).
+  const overlay = s.variant === "transparent-over-hero" && allowOverlay;
   const logo = logoUrl ? (
     // eslint-disable-next-line @next/next/no-img-element
     <img src={logoUrl} alt={f.logoText} className="h-10 w-auto max-w-[180px] object-contain" />
@@ -25,15 +27,15 @@ export function Header({
     <a
       key={p.slug}
       href={ctx.href(p.slug === "home" ? "/" : `/${p.slug}`)}
-      className={cx("text-sm font-medium hover:opacity-100", p.slug === currentSlug ? "opacity-100" : "opacity-75")}
+      className={cx("whitespace-nowrap text-sm font-medium hover:opacity-100", p.slug === currentSlug ? "opacity-100" : "opacity-75")}
     >
       {p.title}
     </a>
   ));
   const right = (
-    <div className="hidden items-center gap-4 md:flex">
+    <div className="hidden items-center gap-4 lg:flex">
       {f.showPhone && f.phone && (
-        <a href={`tel:${f.phone.replace(/[^+\d]/g, "")}`} className="flex items-center gap-1.5 text-sm font-semibold">
+        <a href={`tel:${f.phone.replace(/[^+\d]/g, "")}`} className="flex items-center gap-1.5 whitespace-nowrap text-sm font-semibold">
           <Phone size={16} /> {f.phone}
         </a>
       )}
@@ -41,7 +43,7 @@ export function Header({
     </div>
   );
   const mobile = (
-    <details className="relative md:hidden">
+    <details className="relative lg:hidden">
       <summary className="list-none cursor-pointer p-2" aria-label="Menu">
         <Menu size={24} />
       </summary>
@@ -61,13 +63,13 @@ export function Header({
         overlay ? "absolute inset-x-0 top-0 text-white" : cx("sticky top-0 border-b border-(--c-border)", bg === "primary" ? "bg-(--c-primary) text-(--c-on-primary)" : "bg-(--c-bg)/95 text-(--c-text) backdrop-blur"),
       )}
     >
-      <Container className={cx("flex h-18 items-center gap-6", s.variant === "centered" && "md:flex-col md:h-auto md:py-4 md:gap-3")}>
+      <Container className={cx("flex h-18 items-center gap-6", s.variant === "centered" && "lg:flex-col lg:h-auto lg:py-4 lg:gap-3")}>
         <a href={ctx.href("/")} className="shrink-0">
           {logo}
         </a>
-        <nav className={cx("hidden flex-1 items-center gap-6 md:flex", s.variant === "centered" ? "justify-center" : "justify-end")}>{nav}</nav>
-        <div className="ml-auto md:ml-0">{right}</div>
-        <div className="ml-auto md:hidden">{mobile}</div>
+        <nav className={cx("hidden flex-1 items-center gap-5 lg:flex xl:gap-6", s.variant === "centered" ? "justify-center" : "justify-end")}>{nav}</nav>
+        <div className="ml-auto lg:ml-0">{right}</div>
+        <div className="ml-auto lg:hidden">{mobile}</div>
       </Container>
     </header>
   );

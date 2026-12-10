@@ -28,6 +28,8 @@ export function ProjectActions({ projectId, status, role }: { projectId: string;
     });
 
   const terminal = ["rejected", "cancelled", "live"].includes(status);
+  const hasNote = ["submitted", "draft", "changes_requested", "approved"].includes(status) || (status === "in_review" && isAdmin(role));
+  if (!hasNote && !(isAdmin(role) && !terminal)) return null; // nothing to do here (e.g. a live site)
 
   return (
     <Card className="space-y-3 p-5">

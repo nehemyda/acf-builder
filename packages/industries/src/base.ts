@@ -6,6 +6,9 @@ export const INDUSTRY_OPTIONS = [
   { value: "dental", label: "Dental Clinic" },
   { value: "restaurant", label: "Restaurant" },
   { value: "law", label: "Law Firm" },
+  { value: "spa", label: "Spa & Wellness" },
+  { value: "trades", label: "Home Services & Trades" },
+  { value: "nonprofit", label: "Charity & Non-Profit" },
 ];
 
 export const STEP_BASICS: StepDef = {
@@ -40,6 +43,24 @@ export const STEP_BRAND: StepDef = {
   description: "How should your website look and feel?",
   weight: 15,
   fields: [
+    {
+      id: "site.mode",
+      label: "Website design",
+      type: "select",
+      options: [
+        { value: "new", label: "Design a new website for me" },
+        { value: "clone", label: "Keep my current website's design (we write new content)" },
+      ],
+      help: "Keep the design: we rebuild your current site's look in WordPress and write fresh content from this form. No design review step.",
+    },
+    {
+      id: "site.cloneUrl",
+      label: "Current website address",
+      type: "url",
+      required: true,
+      placeholder: "https://www.example.com",
+      showIf: { field: "site.mode", equals: "clone" },
+    },
     { id: "brand.logo", label: "Logo", type: "upload", accept: "image/svg+xml,image/png,image/jpeg,image/webp", help: "SVG or PNG preferred. No logo? We'll design a text logo." },
     { id: "brand.colors", label: "Brand colors", type: "colors", max: 3, help: "Leave empty if you don't have brand colors." },
     {
@@ -93,9 +114,9 @@ export const STEP_GOALS: StepDef = {
       label: "Main goal of the website",
       type: "select",
       required: true,
-      options: opt("Phone calls", "Bookings", "Online orders", "Contact form leads", "Visit location"),
+      options: opt("Phone calls", "Bookings", "Online orders", "Contact form leads", "Visit location", "Donations"),
     },
-    { id: "goals.bookingUrl", label: "Booking / ordering link", type: "url", placeholder: "e.g. Zocdoc, OpenTable, Calendly" },
+    { id: "goals.bookingUrl", label: "Booking / ordering link", type: "url", placeholder: "e.g. Zocdoc, OpenTable, Calendly, or your donation page" },
     { id: "goals.audience", label: "Target customers", type: "textarea", required: true, aiWrite: true },
     { id: "goals.usps", label: "Why customers choose you", type: "list", required: true, min: 3, max: 6 },
     { id: "goals.competitors", label: "Competitor websites", type: "list", max: 3 },

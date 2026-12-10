@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { googleFontsHref, SiteRenderer } from "@acfb/sections";
 import { loadDesignForRender } from "@/lib/designs";
 import { PreviewBridge } from "./bridge";
+import { MotionRuntime } from "./motion";
 
 export const metadata = { robots: { index: false } };
 
@@ -31,6 +32,7 @@ export default async function RenderPage({ params, searchParams }: PageProps<"/r
     <>
       {/* eslint-disable-next-line @next/next/no-page-custom-font */}
       <link rel="stylesheet" href={googleFontsHref(spec.tokens)} precedence="default" />
+      <MotionRuntime />
       <SiteRenderer spec={spec} pageSlug={slug} assetUrl={assetUrl} href={href} />
       {bridge && <PreviewBridge pageSlug={slug} />}
     </>

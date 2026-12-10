@@ -3,6 +3,7 @@ import { Context } from "@temporalio/activity";
 import { NativeConnection, Worker } from "@temporalio/worker";
 import { TASK_QUEUE } from "@acfb/shared";
 import * as activities from "./activities";
+import { ensureOpsSchedule } from "./ops/start";
 
 /**
  * Every activity heartbeats every 10s while it runs. Workflows set a
@@ -24,6 +25,12 @@ const wrapped = Object.fromEntries(
   Object.entries(activities).map(([name, fn]) => [name, typeof fn === "function" ? withHeartbeat(fn as (...a: unknown[]) => Promise<unknown>) : fn]),
 );
 
+// A library's stray promise (e.g. Lighthouse polling a page that already closed) must not kill
+// the whole worker: every in-flight project would stall until someone restarts it.
+process.on("unhandledRejection", (reason) => {
+  console.error("[worker] unhandled rejection (ignored):", reason instanceof Error ? reason.message : reason);
+});
+
 const connection = await NativeConnection.connect({ address: process.env.TEMPORAL_ADDRESS ?? "localhost:7233" });
 
 const worker = await Worker.create({
@@ -35,4 +42,5 @@ const worker = await Worker.create({
 });
 
 console.log(`✔ worker listening on task queue "${TASK_QUEUE}"`);
+void ensureOpsSchedule();
 await worker.run();

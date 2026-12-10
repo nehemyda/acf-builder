@@ -21,7 +21,8 @@ import {
   type PageSectionT,
   type SpecIssue,
 } from "@acfb/design-spec";
-import { Session, SYSTEM, type AiUsageTotals } from "./gemini";
+import { reviseTokens, Session, SYSTEM, type AiUsageTotals } from "./gemini";
+import { reviseComposed } from "./engine/revise";
 import type { DesignInput } from "./input";
 
 export const AGENT_OPS = ["edit_section", "add_section", "remove_section", "update_tokens", "update_header", "update_footer", "fill_stock_photos"] as const;
@@ -62,7 +63,25 @@ function siteOutline(spec: DesignSpec) {
 }
 
 /** Step 1: turn the request into operations. */
-export async function planAgentEdit(spec: DesignSpec, request: string): Promise<{ plan: AgentPlan; usage: AiUsageTotals }> {
+/** An earlier message in the same chat (so follow-ups like "a bit darker" make sense). */
+export interface ChatTurn {
+  request: string;
+  summary: string | null;
+  /** kept, undone, failed or waiting */
+  outcome: string;
+}
+
+export async function planAgentEdit(
+  spec: DesignSpec,
+  request: string,
+  opts: { history?: ChatTurn[]; stage?: "site" | "design" } = {},
+): Promise<{ plan: AgentPlan; usage: AiUsageTotals }> {
+  const history = (opts.history ?? []).slice(-6);
+  const earlier = history.length
+    ? `\nEarlier in this conversation (oldest first) — use it to understand follow-ups like "a bit darker" or "undo that part", but only do what the NEW request asks:\n${history
+        .map((h, i) => `${i + 1}. Asked: "${h.request.slice(0, 400)}" → ${h.outcome}${h.summary ? `: ${h.summary.slice(0, 200)}` : ""}`)
+        .join("\n")}\n`
+    : "";
   const ai = new Session();
   const slugs = spec.pages.map((p) => p.slug);
   const ids = spec.pages.flatMap((p) => p.sections.map((s) => s.id));
@@ -85,9 +104,9 @@ export async function planAgentEdit(spec: DesignSpec, request: string): Promise<
   const out = await ai.object(
     Plan,
     SYSTEM,
-    `An agency admin asked for this change to a live client website:
+    `An agency admin asked for this change to a ${opts.stage === "design" ? "client website design (not built yet)" : "live client website"}:
 """${request}"""
-
+${earlier}
 Plan it as a short list of operations (max 8):
 - edit_section: change one existing section (needs page + sectionId). Text, items, layout variant or background.
 - add_section: insert a new section (needs page + sectionType; afterSectionId = section to insert after, or null for the end).
@@ -127,6 +146,12 @@ export async function executeAgentPlan(
   const ai = new Session();
   let next: DesignSpec = JSON.parse(JSON.stringify(spec));
   const photos = JSON.stringify(input.photos.map((p) => ({ assetId: p.assetId, tag: p.tag })));
+  const composedCtx = (pageTitle: string) => ({
+    pageTitle,
+    photos: input.photos.map((p) => `${p.assetId} (${p.tag ?? "other"}: ${p.name})`),
+    photoIds: new Set(input.photos.map((p) => p.assetId)),
+    links: next.pages.map((p) => (p.slug === "home" ? "/" : `/${p.slug}`)),
+  });
   const done: AgentOp[] = [];
   /**
    * Gemini sometimes garbles a bare "/" link it wasn't asked to touch ("界", "SLASH").
@@ -161,12 +186,31 @@ export async function executeAgentPlan(
         const idx = page?.sections.findIndex((s) => s.id === op.sectionId) ?? -1;
         if (!page || idx < 0) throw new Error("Section not found");
         const s = page.sections[idx]!;
+        if (s.type === "composed") {
+          const rc = await reviseComposed(ai, next, s.fields, s.background, [op.instruction ?? ""], composedCtx(page.title));
+          if (!rc.fields) throw new Error(rc.problems.join("; ").slice(0, 180) || "Could not edit this section");
+          page.sections[idx] = { ...s, fields: { ...rc.fields, nodes: rc.fields.nodes.map((n) => {
+            const old = s.fields.nodes.find((o) => o.id === n.id);
+            return old && old.url && n.url && !validLink(n.url) && validLink(old.url) ? { ...n, url: old.url } : n;
+          }) } } as PageSectionT;
+        } else {
         const out = await ai.object(
           z.object({ variant: z.enum(SECTION_VARIANTS[s.type]), background: z.enum(BACKGROUNDS), fields: SECTION_FIELDS[s.type] }),
           SYSTEM,
           `Edit this "${s.type}" section on the "${page.title}" page. Do exactly this, keep everything else the same:\n${op.instruction}\n\nCurrent: ${JSON.stringify({ variant: s.variant, background: s.background, fields: s.fields })}\nClient photos: ${photos}`,
         );
         page.sections[idx] = { ...s, variant: out.variant, background: out.background, fields: keepGoodLinks(s.fields, out.fields) } as PageSectionT;
+        }
+      } else if (op.op === "add_section" && op.sectionType === "composed") {
+        if (!page) throw new Error("Page not found");
+        const seed = { name: "New section", role: "other" as const, container: "contained" as const, pad: "lg" as const, nodes: [{ id: "n1", parent: null, type: "heading" as const, text: "New section", size: "h2" as const }] };
+        const neighbours = page.sections.map((x) => `${x.type}/${x.background}`).join(", ");
+        const rc = await reviseComposed(ai, next, seed, "background", [`Design a NEW section from scratch: ${op.instruction}. Other sections on the page: ${neighbours} — keep the rhythm. Facts available: ${JSON.stringify({ business: input.business, services: input.services, testimonials: input.testimonials }).slice(0, 2500)}`], composedCtx(page.title));
+        if (!rc.fields) throw new Error(rc.problems.join("; ").slice(0, 180) || "Could not design the section");
+        const section = { id: `sec_composed_${randomUUID().slice(0, 6)}`, type: "composed", variant: "custom", background: "background", fields: rc.fields } as PageSectionT;
+        const after = op.afterSectionId ? page.sections.findIndex((x) => x.id === op.afterSectionId) : -1;
+        page.sections.splice(after >= 0 ? after + 1 : page.sections.length, 0, section);
+        r.note = `Added ${section.id}`;
       } else if (op.op === "add_section") {
         const type = op.sectionType as PageSectionT["type"] | undefined;
         if (!page || !type || !(PAGE_SECTION_TYPES as string[]).includes(type)) throw new Error("Page or section type missing");
@@ -186,7 +230,7 @@ export async function executeAgentPlan(
         page.sections = page.sections.filter((s) => s.id !== op.sectionId);
         if (page.sections.length === before) throw new Error("Section not found");
       } else if (op.op === "update_tokens") {
-        next.tokens = await ai.object(Tokens, SYSTEM, `Update the site design tokens: ${op.instruction}\nChange only what is asked. Current: ${JSON.stringify(next.tokens)}`);
+        next.tokens = await reviseTokens(ai, next.tokens, [op.instruction ?? ""]);
       } else if (op.op === "fill_stock_photos") {
         if (!fillPhotos) throw new Error("Stock photos are not available here");
         r.note = await fillPhotos(next);
@@ -221,6 +265,39 @@ export async function executeAgentPlan(
   return { spec: v.spec, ops: done, issues: v.issues, usage: ai.usage };
 }
 
+const ROLE_NAMES: Record<string, string> = {
+  hero: "Hero",
+  intro: "Intro",
+  proof: "Reviews & proof",
+  offer: "Services / offer",
+  story: "Story",
+  people: "Team",
+  gallery: "Gallery",
+  process: "How it works",
+  reassurance: "Reassurance",
+  action: "Call to action",
+  contact: "Contact",
+  other: "Section",
+};
+const NODE_NAMES: Record<string, string> = { heading: "Heading", text: "Text", button: "Button", image: "Photo", badge: "Badge", quote: "Quote", label: "Label", list: "List" };
+const KEY_NAMES: Record<string, string> = { text: "text", href: "link", assetId: "photo", alt: "photo description", variant: "style", background: "background", color: "colour" };
+
+/** "Designed section" → its role ("Hero", "Contact"…); other sections keep their type name. */
+function sectionName(s: { type: string; fields: unknown }): string {
+  const role = s.type === "composed" ? (s.fields as { role?: string })?.role : undefined;
+  return role ? (ROLE_NAMES[role] ?? "Section") : SECTION_LABELS[s.type as keyof typeof SECTION_LABELS];
+}
+
+/** One step of a change path in words: array items by their type ("Heading", "Button 2"), keys by name. */
+function partLabel(key: string, value: unknown, inArray: boolean): string {
+  if (key === "nodes") return "";
+  if (inArray) {
+    const t = value && typeof value === "object" ? ((value as { type?: string }).type ?? null) : null;
+    return t ? (NODE_NAMES[t] ?? t[0]!.toUpperCase() + t.slice(1)) : `item ${Number(key) + 1}`;
+  }
+  return KEY_NAMES[key] ?? key.replace(/_/g, " ");
+}
+
 /** Human-readable field-level diff between two specs. */
 export function diffSpecs(a: DesignSpec, b: DesignSpec): SpecChange[] {
   const out: SpecChange[] = [];
@@ -228,6 +305,8 @@ export function diffSpecs(a: DesignSpec, b: DesignSpec): SpecChange[] {
   const walk = (x: unknown, y: unknown, path: string, label: string) => {
     if (JSON.stringify(x) === JSON.stringify(y)) return;
     if (leaf(x) || leaf(y) || Array.isArray(x) !== Array.isArray(y)) {
+      // The same colour written in another case (#2A1C14 vs #2a1c14) isn't a change.
+      if (typeof x === "string" && typeof y === "string" && /^#[0-9a-f]{3,8}$/i.test(x) && x.toLowerCase() === y.toLowerCase()) return;
       out.push({ path, label, before: x ?? null, after: y ?? null });
       return;
     }
@@ -236,7 +315,12 @@ export function diffSpecs(a: DesignSpec, b: DesignSpec): SpecChange[] {
       return;
     }
     const keys = new Set([...Object.keys(x as object), ...Object.keys(y as object)]);
-    for (const k of keys) walk((x as Record<string, unknown>)[k], (y as Record<string, unknown>)[k], `${path}.${k}`, `${label} › ${k}`);
+    for (const k of keys) {
+      const xv = (x as Record<string, unknown>)[k];
+      const yv = (y as Record<string, unknown>)[k];
+      const part = partLabel(k, xv ?? yv, Array.isArray(x));
+      walk(xv, yv, `${path}.${k}`, part ? `${label} › ${part}` : label);
+    }
   };
   walk(a.tokens, b.tokens, "tokens", "Theme");
   walk(a.global.header, b.global.header, "global.header", "Header");
@@ -246,12 +330,12 @@ export function diffSpecs(a: DesignSpec, b: DesignSpec): SpecChange[] {
     if (!pa) continue;
     for (const sb of pb.sections) {
       const sa = pa.sections.find((s) => s.id === sb.id);
-      const name = `${pb.title} › ${SECTION_LABELS[sb.type]}`;
+      const name = `${pb.title} › ${sectionName(sb)}`;
       if (!sa) out.push({ path: `pages.${pb.slug}.${sb.id}`, label: `${name} (new section)`, before: null, after: sb.fields });
       else walk({ variant: sa.variant, background: sa.background, ...sa.fields }, { variant: sb.variant, background: sb.background, ...sb.fields }, `pages.${pb.slug}.${sb.id}`, name);
     }
     for (const sa of pa.sections) {
-      if (!pb.sections.some((s) => s.id === sa.id)) out.push({ path: `pages.${pb.slug}.${sa.id}`, label: `${pb.title} › ${SECTION_LABELS[sa.type]} (removed)`, before: sa.fields, after: null });
+      if (!pb.sections.some((s) => s.id === sa.id)) out.push({ path: `pages.${pb.slug}.${sa.id}`, label: `${pb.title} › ${sectionName(sa)} (removed)`, before: sa.fields, after: null });
     }
   }
   return out;

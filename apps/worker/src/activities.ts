@@ -1,8 +1,12 @@
 import nodemailer from "nodemailer";
+import { ApplicationFailure } from "@temporalio/activity";
+import { clientApprovalRequired } from "@acfb/db/settings";
 import { db, memberships, notifications, projects, sql, user, writeAudit, and, eq, inArray } from "@acfb/db";
 import { findTransition, type ProjectStatus, type Role, type TransitionRequest } from "@acfb/shared";
 
 export { createDesignVersion, fillDesignPhotos, screenshotDesign, selfReviewDesign } from "./design-activities";
+export { triageIncident, dailyDigest } from "./ops/activities";
+import { maybeStartOpsTriage } from "./ops/start";
 
 const APP_URL = process.env.APP_URL ?? "http://localhost:3000";
 
@@ -11,6 +15,11 @@ const mailer = nodemailer.createTransport({
   port: Number(process.env.SMTP_PORT ?? 1025),
   secure: false,
 });
+
+/** One email (public form "continue later", set-password links). Throws so Temporal retries. */
+export async function sendEmail(mail: { to: string; subject: string; text: string }): Promise<void> {
+  await mailer.sendMail({ from: process.env.MAIL_FROM ?? "ACF Builder <no-reply@acfb.localhost>", to: mail.to, subject: mail.subject, text: mail.text });
+}
 
 export async function loadProject(projectId: string): Promise<{ status: ProjectStatus; previousStatus: ProjectStatus | null }> {
   const p = await db.query.projects.findFirst({ where: eq(projects.id, projectId) });
@@ -28,6 +37,17 @@ export async function applyTransition(input: { projectId: string; from: ProjectS
   const label = rule?.label ?? (from === "on_hold" ? "Resume project" : `${from} → ${req.to}`);
   const designId = typeof req.meta?.designId === "string" ? req.meta.designId : undefined;
 
+  // "Approve & build" skips client review: allowed only when client approval is OFF for this
+  // project, and it must name the design version it locks for the build.
+  if (from === "design_internal_review" && req.to === "design_approved") {
+    // A clone ("keep my current website design") has no design review: the system approves it.
+    const clone = req.actorType === "system" && req.meta?.clone === true;
+    const { required } = clone ? { required: false } : await clientApprovalRequired(projectId);
+    if (required) throw ApplicationFailure.nonRetryable("This project needs the client's approval. Send the preview to the client, or turn client approval off first.", "InvalidTransition");
+    if (!designId) throw ApplicationFailure.nonRetryable("Approve & build needs the design version to lock.", "InvalidTransition");
+  }
+
+  let auditId = "";
   const project = await db.transaction(async (tx) => {
     const updated = await tx
       .update(projects)
@@ -43,7 +63,7 @@ export async function applyTransition(input: { projectId: string; from: ProjectS
       .returning();
     const p = updated[0];
     if (!p) return null; // already applied by an earlier attempt
-    await writeAudit(tx, {
+    auditId = await writeAudit(tx, {
       organizationId: p.organizationId,
       actorType: req.actorType,
       actorId: req.actorId,
@@ -58,6 +78,8 @@ export async function applyTransition(input: { projectId: string; from: ProjectS
   });
 
   if (project) await notifyForTransition(project, from, req, label);
+  // Ops agent (docs/09): explain failures and starter fallbacks. Fire-and-forget, never blocks the project.
+  if (project) await maybeStartOpsTriage(project, from, req, auditId);
 }
 
 type ProjectRow = typeof projects.$inferSelect;
@@ -142,5 +164,9 @@ async function notifyForTransition(p: ProjectRow, from: ProjectStatus, req: Tran
   }
 }
 export * from "./sites/activities";
+export { previewStagingEdits, syncWpEdits } from "./sites/sync";
+export { shootComment } from "./comment-shots";
+export { prepareWpLogin } from "./sites/login";
+export { ensureSiteGuards, setLiveLock, stagingChangedAt } from "./sites/guard";
 export * from "./qa/activities";
 export * from "./agent/activities";

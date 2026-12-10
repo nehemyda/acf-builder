@@ -11,5 +11,7 @@ Read in this order. ⭐ = must be reviewed and approved before coding starts.
 | 05 | [Data Model](05-data-model.md) | Tables, relationships, history/immutability rules |
 | 06 | [Architecture & Local Setup](06-architecture-and-setup.md) | Tech stack, repo layout, local URLs, setup, cloud migration |
 | 07 | [Demo Script](07-demo-script.md) | Click-path for the company demo, fallbacks, Q&A prep |
+| 08 | [AI Design Research](08-ai-design-research.md) | Research behind Design Engine v2: prompts, layout representation, critique loop, design principles |
+| 09 | [Ops Agent (plan)](09-ops-agent.md) | Agent that watches failures, explains them, proposes improvements; costs and phases |
 
 **Defaults chosen** (change any in doc 01 §5): Dental / Restaurant / Law Firm · max 8 pages · 15 sections · Admin approves design before client · 2 revision rounds · Gemini · local only.

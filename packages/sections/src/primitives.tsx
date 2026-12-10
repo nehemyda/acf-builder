@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import {
+  ArrowRight, ArrowUpRight, BookOpen, Car, Dumbbell, Flower, Glasses, Music, PawPrint, Quote, Ruler, Scissors, Sun, Wrench,
   Activity, Award, Baby, BadgeCheck, Briefcase, Building, Calendar, Camera, Check, ChefHat, Clock, Coffee, CreditCard,
   Flame, Gavel, Gift, Globe, GraduationCap, Handshake, Heart, Home, ImageIcon, Leaf, Lock, MapPin, MessageCircle, Phone,
   Scale, ShieldCheck, Smile, Sparkles, Star, Stethoscope, Syringe, Target, ThumbsUp, Truck, Users, Utensils, Wine, Zap,
@@ -24,7 +25,9 @@ const ICON_MAP: Record<IconName, LucideIcon> = {
   zap: Zap, baby: Baby, home: Home, "credit-card": CreditCard, "badge-check": BadgeCheck, handshake: Handshake,
   building: Building, "graduation-cap": GraduationCap, "message-circle": MessageCircle, camera: Camera, coffee: Coffee,
   activity: Activity, syringe: Syringe, stethoscope: Stethoscope, globe: Globe, lock: Lock, truck: Truck, gift: Gift,
-  target: Target,
+  target: Target, "arrow-right": ArrowRight, "arrow-up-right": ArrowUpRight, quote: Quote, sun: Sun, dumbbell: Dumbbell,
+  scissors: Scissors, wrench: Wrench, "paw-print": PawPrint, music: Music, "book-open": BookOpen, car: Car, ruler: Ruler,
+  flower: Flower, glasses: Glasses,
 };
 
 export function Icon({ name, size = 22, className }: { name?: IconName; size?: number; className?: string }) {
@@ -38,7 +41,7 @@ const BG: Record<Bg, string> = {
   background: "bg-(--c-bg) text-(--c-text)",
   surface: "bg-(--c-surface) text-(--c-text)",
   primary: "bg-(--c-primary) text-(--c-on-primary)",
-  dark: "bg-(--c-text) text-(--c-bg)",
+  dark: "bg-(--c-dark) text-(--c-on-dark)",
 };
 /**
  * Muted text that still meets WCAG AA. On the primary color, text stays full
@@ -69,7 +72,7 @@ export function Section({
 }
 
 export function Container({ children, className, narrow }: { children: ReactNode; className?: string; narrow?: boolean }) {
-  return <div className={cx("mx-auto w-full px-5 sm:px-8", narrow ? "max-w-3xl" : "max-w-6xl", className)}>{children}</div>;
+  return <div className={cx("mx-auto w-full px-5 sm:px-8", narrow ? "max-w-3xl" : "max-w-7xl", className)}>{children}</div>;
 }
 
 export function Eyebrow({ children, bg }: { children: ReactNode; bg: Bg }) {
@@ -110,11 +113,11 @@ export function Button({
   bg: Bg;
 }) {
   const style = ctx.tokens.buttonStyle;
-  const base = "inline-flex items-center justify-center rounded-(--btn-radius) px-6 py-3 text-base font-semibold transition-opacity hover:opacity-90";
+  const base = "inline-flex items-center justify-center whitespace-nowrap rounded-(--btn-radius) px-6 py-3 text-[0.9375rem] font-semibold transition-opacity hover:opacity-90";
   let cls: string;
   if (kind === "primary") {
     if (onColor(bg)) cls = "bg-(--c-bg) text-(--c-text)";
-    else cls = style === "outline" ? "border-2 border-(--c-primary) text-(--c-primary)" : "bg-(--c-primary) text-(--c-on-primary)";
+    else cls = style === "outline" ? "border-2 border-(--c-primary) text-(--c-primary)" : "bg-(--c-btn) text-(--c-on-btn)";
   } else {
     cls = onColor(bg) ? "border-2 border-current" : "border-2 border-(--c-border) text-(--c-text) bg-transparent";
   }

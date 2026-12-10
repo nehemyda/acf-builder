@@ -4,6 +4,7 @@
  */
 import {
   boolean,
+  date,
   index,
   integer,
   jsonb,
@@ -14,6 +15,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import { PROJECT_STATUSES, ROLES } from "@acfb/shared";
 import type { DesignSpec } from "@acfb/design-spec";
 
@@ -91,6 +93,8 @@ export const organizations = pgTable("organizations", {
   id: uuid("id").primaryKey().defaultRandom(),
   name: text("name").notNull(),
   slug: text("slug").notNull().unique(),
+  /** Partner ID (PID), e.g. "PRBS": shown to people, used in URLs and the public form link. Filled from the name by a trigger (migration 0021). */
+  pid: text("pid").notNull().unique().default(""),
   settings: jsonb("settings").$type<Record<string, unknown>>().notNull().default({}),
   ...timestamps,
 });
@@ -102,13 +106,17 @@ export const clients = pgTable(
     organizationId: uuid("organization_id")
       .notNull()
       .references(() => organizations.id),
+    /** Client ID (AG-ID), e.g. "AG-N4XKQL3VLL": shown to people and used in URLs. Unique across the platform (migration 0021). */
+    agId: text("ag_id").notNull().unique().default(sql`acfb_ag_id()`),
+    /** The partner's own reference for this business (their CRM / billing), optional. Unique within the partner. */
+    customerId: text("customer_id"),
     businessName: text("business_name").notNull(),
     contactName: text("contact_name"),
     contactEmail: text("contact_email"),
     contactPhone: text("contact_phone"),
     ...timestamps,
   },
-  (t) => [index("clients_org_idx").on(t.organizationId)],
+  (t) => [index("clients_org_idx").on(t.organizationId), uniqueIndex("clients_org_customer_uq").on(t.organizationId, t.customerId)],
 );
 
 export const memberships = pgTable(
@@ -142,6 +150,8 @@ export const projects = pgTable(
       .notNull()
       .references(() => clients.id),
     name: text("name").notNull(),
+    /** Order ID, e.g. "ORD-100042": made automatically for every website; shown to people and used in URLs (migration 0021). */
+    orderId: text("order_id").notNull().unique().default(sql`acfb_order_id()`),
     industry: text("industry"),
     /** Written ONLY by the Temporal ProjectWorkflow (see CLAUDE.md). */
     status: projectStatusEnum("status").notNull().default("draft"),
@@ -153,9 +163,21 @@ export const projects = pgTable(
     approvedDesignId: uuid("approved_design_id"),
     /** Design version currently shown for review. */
     currentDesignId: uuid("current_design_id"),
+    /**
+     * Must the client approve the design before WordPress is built?
+     * null = use the agency default (organizations.settings.requireClientApproval, default true).
+     * false = an Admin approves in internal review and the build starts ("Approve & build").
+     */
+    requireClientApproval: boolean("require_client_approval"),
+    /**
+     * How much AI review the design gets: "fast" | "standard" | "best" (see @acfb/db/settings).
+     * null = use the agency default (organizations.settings.designSpeed, default "best").
+     */
+    designSpeed: text("design_speed"),
     ...timestamps,
   },
-  (t) => [index("projects_org_status_idx").on(t.organizationId, t.status), index("projects_client_idx").on(t.clientId)],
+  // One website (order) per client: a second website for the same business is a new client + order (migration 0022).
+  (t) => [index("projects_org_status_idx").on(t.organizationId, t.status), uniqueIndex("projects_client_uq").on(t.clientId)],
 );
 
 export interface FieldReviewNote {
@@ -225,10 +247,12 @@ export const approvals = pgTable(
     targetId: uuid("target_id"),
     pageSlug: text("page_slug"),
     decision: approvalDecisionEnum("decision").notNull(),
-    byUserId: text("by_user_id")
-      .notNull()
-      .references(() => user.id),
+    /** Signed-in user; null when a guest decided through a public review link. */
+    byUserId: text("by_user_id").references(() => user.id),
     onBehalfOf: text("on_behalf_of").references(() => user.id),
+    reviewLinkId: uuid("review_link_id"),
+    guestName: text("guest_name"),
+    guestEmail: text("guest_email"),
     ip: text("ip"),
     userAgent: text("user_agent"),
     note: text("note"),
@@ -319,6 +343,15 @@ export interface DesignIssue {
   message: string;
 }
 
+export interface AiUsageStep {
+  model: string;
+  inputTokens: number;
+  /** Includes Gemini's thinking tokens (billed as output). */
+  outputTokens: number;
+  calls: number;
+  durationMs: number;
+}
+
 export interface AiUsage {
   provider: string;
   model: string;
@@ -326,6 +359,8 @@ export interface AiUsage {
   outputTokens?: number;
   durationMs: number;
   calls: number;
+  /** Per step ("design", "review", "revision"…), for the usage report. */
+  steps?: Record<string, AiUsageStep>;
 }
 
 /** Immutable design versions (full Design Spec per row). */
@@ -343,7 +378,7 @@ export const designs = pgTable(
     status: designStatusEnum("status").notNull().default("generating"),
     /** Validation warnings + self-review notes for the Admin. */
     issues: jsonb("issues").$type<DesignIssue[]>().notNull().default([]),
-    selfReview: jsonb("self_review").$type<{ loops: number; fixed: string[]; remaining: string[] }>(),
+    selfReview: jsonb("self_review").$type<{ loops: number; fixed: string[]; remaining: string[]; skipped?: string }>(),
     /** { [pageSlug]: { "375": key, "768": key, "1440": key } } — S3 keys */
     screenshots: jsonb("screenshots").$type<Record<string, Record<string, string>>>(),
     aiUsage: jsonb("ai_usage").$type<AiUsage>(),
@@ -353,6 +388,40 @@ export const designs = pgTable(
   },
   (t) => [uniqueIndex("designs_project_version_uq").on(t.projectId, t.version)],
 );
+
+export interface CommentAttachment {
+  assetId: string;
+  name: string;
+  mime: string;
+  bytes: number;
+}
+
+export interface CommentDrawing {
+  sectionId: string | null;
+  strokes: { tool: "pen" | "highlighter"; color: string; points: [number, number][] }[];
+}
+
+export interface CommentScreenshot {
+  assetId: string;
+  width: number;
+  height: number;
+  /** Where the pin is inside the screenshot (px), to frame thumbnails on it. */
+  pin?: { x: number; y: number };
+  /** Anchor it was taken for (a moved pin gets a new screenshot). */
+  anchor: { xPct: number; yPct: number; viewport: number } | null;
+  takenAt: string;
+}
+
+export interface CommentAiOutcome {
+  done: boolean;
+  /** One short sentence for the client: what changed, or why it wasn't changed. */
+  change: string;
+  /** The design version this outcome belongs to (the AI revision). */
+  designId: string;
+  at: string;
+}
+
+export const commentPriorityEnum = pgEnum("comment_priority", ["none", "low", "medium", "high"]);
 
 export const designComments = pgTable(
   "design_comments",
@@ -369,16 +438,58 @@ export const designComments = pgTable(
     /** Pin position inside the section, in % of its box, plus the viewport it was made on. */
     anchor: jsonb("anchor").$type<{ xPct: number; yPct: number; viewport: number }>(),
     body: text("body").notNull(),
-    authorId: text("author_id")
-      .notNull()
-      .references(() => user.id),
+    /** Signed-in author; null when a guest commented through a public review link. */
+    authorId: text("author_id").references(() => user.id),
+    reviewLinkId: uuid("review_link_id"),
+    guestName: text("guest_name"),
+    guestEmail: text("guest_email"),
     parentId: uuid("parent_id"),
     round: integer("round").notNull().default(0),
     resolvedAt: timestamp("resolved_at", { withTimezone: true }),
     resolvedInDesignId: uuid("resolved_in_design_id"),
+    /** Set when someone on the team marked it done by hand ("Mark as done": no design change). */
+    resolvedBy: text("resolved_by").references(() => user.id),
+    /** markup.io-style priority; the AI applies high-priority comments first. */
+    priority: commentPriorityEnum("priority").notNull().default("none"),
+    /** Files attached to the comment (assets, tag "comment"). Images also go to the AI. */
+    attachments: jsonb("attachments").$type<CommentAttachment[]>().notNull().default([]),
+    /** Pen / highlighter marks drawn on the design, in % of the section box (like pins). */
+    drawing: jsonb("drawing").$type<CommentDrawing>(),
+    /** Screenshot of the spot (pin + drawing marked), taken by the worker right after the comment. */
+    screenshot: jsonb("screenshot").$type<CommentScreenshot>(),
+    /** What the AI did with this comment in the last revision (per-pin summary, or why not). */
+    aiOutcome: jsonb("ai_outcome").$type<CommentAiOutcome>(),
+    editedAt: timestamp("edited_at", { withTimezone: true }),
+    /** Soft delete: hidden everywhere, kept for History (and Undo). */
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
     ...timestamps,
   },
   (t) => [index("design_comments_project_idx").on(t.projectId), index("design_comments_design_idx").on(t.designId)],
+);
+
+/**
+ * Public design-review links (no login, like markup.io). The token is stored hashed for lookup
+ * and encrypted so staff can copy the link again; revoked or expired links stop working.
+ */
+export const reviewLinks = pgTable(
+  "review_links",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id),
+    tokenHash: text("token_hash").notNull().unique(),
+    tokenEnc: text("token_enc").notNull(),
+    createdBy: text("created_by").references(() => user.id),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("review_links_project_idx").on(t.projectId)],
 );
 
 /* ---------------- Sites (Phase 3) ---------------- */
@@ -429,9 +540,17 @@ export const siteEnvironments = pgTable(
     currentStep: text("current_step"),
     themeCommit: text("theme_commit"),
     designId: uuid("design_id"),
+    /**
+     * WordPress content as exported at the last WP-edit sync (theme tools/export.php). Null right
+     * after an import (the content then equals the import payload of designId). The next sync
+     * diffs against this, so only edits made since are merged into the design.
+     */
+    wpBaseline: jsonb("wp_baseline"),
     wpVersion: text("wp_version"),
     phpVersion: text("php_version"),
     lastBuiltAt: timestamp("last_built_at", { withTimezone: true }),
+    /** Live only: wp-admin is read-only except until this time (Admin unlock from the dashboard). */
+    unlockedUntil: timestamp("unlocked_until", { withTimezone: true }),
     ...timestamps,
   },
   (t) => [uniqueIndex("site_env_site_name_uq").on(t.siteId, t.name)],
@@ -468,6 +587,8 @@ export const snapshots = pgTable(
     resticSnapshotId: text("restic_snapshot_id").notNull(),
     themeCommit: text("theme_commit"),
     designId: uuid("design_id"),
+    /** The environment's WP-edit sync baseline when the snapshot was taken (restored with it). */
+    wpBaseline: jsonb("wp_baseline"),
     sizeBytes: integer("size_bytes"),
     note: text("note"),
     createdBy: text("created_by"),
@@ -545,9 +666,8 @@ export const agentSessions = pgTable(
     projectId: uuid("project_id")
       .notNull()
       .references(() => projects.id),
-    environmentId: uuid("environment_id")
-      .notNull()
-      .references(() => siteEnvironments.id),
+    /** The site environment edited; null for a design-stage chat edit (no WordPress yet). */
+    environmentId: uuid("environment_id").references(() => siteEnvironments.id),
     requestedBy: text("requested_by")
       .notNull()
       .references(() => user.id),
@@ -587,4 +707,77 @@ export const agentActions = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("agent_actions_session_idx").on(t.sessionId, t.seq)],
+);
+
+/* ---------------- Ops agent (docs/09) ---------------- */
+
+/** What the ops agent says about an incident (rule-based or AI). */
+export interface OpsExplanation {
+  /** One plain sentence: what went wrong. */
+  cause: string;
+  /** Part of the platform: "ai-generator" | "validator" | "section" | "qa-check" | "wordpress" | "infra" | "gemini" | "content" | "unknown". */
+  component: string;
+  /** What to do now / what to fix so it doesn't happen again. */
+  fix: string;
+  /** Is pressing Retry likely to work as-is? */
+  retry: boolean;
+  severity: "low" | "medium" | "high";
+}
+
+/**
+ * One failure or weak result, explained (design_failed, build_failed, qa_failed, starter fallback).
+ * Written by the worker; Admins mark it resolved / ignored.
+ */
+export const opsIncidents = pgTable(
+  "ops_incidents",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    projectId: uuid("project_id").references(() => projects.id),
+    designId: uuid("design_id"),
+    /** What raised it (the status-change audit row id): one incident per failure, even if triage retries. */
+    triggerId: text("trigger_id").notNull(),
+    /** design | build | qa | fallback */
+    kind: text("kind").notNull(),
+    /** Groups the same problem across projects (e.g. "qa:color-contrast", "design:gemini-unavailable"). */
+    fingerprint: text("fingerprint").notNull(),
+    title: text("title").notNull(),
+    /** The small evidence pack the explanation is based on (no secrets). */
+    evidence: jsonb("evidence").$type<Record<string, unknown>>().notNull().default({}),
+    explanation: jsonb("explanation").$type<OpsExplanation>(),
+    /** rule = known cause (no AI) · ai = Gemini Flash · none = AI unavailable / over budget */
+    source: text("source").notNull().default("rule"),
+    /** open | resolved | ignored */
+    state: text("state").notNull().default("open"),
+    resolvedBy: text("resolved_by").references(() => user.id),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    aiUsage: jsonb("ai_usage").$type<AiUsage>(),
+    ...timestamps,
+  },
+  (t) => [
+    index("ops_incidents_org_created_idx").on(t.organizationId, t.createdAt),
+    index("ops_incidents_fingerprint_idx").on(t.fingerprint),
+    uniqueIndex("ops_incidents_trigger_uq").on(t.triggerId),
+  ],
+);
+
+/** Once-a-day summary per agency (numbers + a short AI summary). */
+export const opsDigests = pgTable(
+  "ops_digests",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    organizationId: uuid("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    /** The day covered (agency-local midnight to midnight; UTC for now). */
+    day: date("day").notNull(),
+    stats: jsonb("stats").$type<Record<string, unknown>>().notNull(),
+    summary: jsonb("summary").$type<{ headline: string; points: string[]; fixes: string[] }>(),
+    source: text("source").notNull().default("rule"),
+    aiUsage: jsonb("ai_usage").$type<AiUsage>(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("ops_digests_org_day_uq").on(t.organizationId, t.day)],
 );

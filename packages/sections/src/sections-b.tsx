@@ -361,15 +361,31 @@ export function Footer({ s, ctx, siteName }: Props<"footer"> & { siteName: strin
   const f = s.fields;
   const bg = s.background as Bg;
   const year = 2026;
+  const hours = f.hours ?? [];
+  const hasContact = Boolean(f.address || f.phone || f.email);
   return (
-    <footer data-section-id={s.id} data-section-type="footer" className={cx("py-14", bg === "dark" ? "bg-(--c-text) text-(--c-bg)" : bg === "primary" ? "bg-(--c-primary) text-(--c-on-primary)" : "border-t border-(--c-border) bg-(--c-surface) text-(--c-text)")}>
+    <footer data-section-id={s.id} data-section-type="footer" className={cx("py-14 md:py-16", bg === "dark" ? "bg-(--c-dark) text-(--c-on-dark)" : bg === "primary" ? "bg-(--c-primary) text-(--c-on-primary)" : "border-t border-(--c-border) bg-(--c-surface) text-(--c-text)")}>
       <Container>
-        {s.variant === "columns" ? (
-          <div className="grid gap-10 md:grid-cols-[2fr_repeat(3,1fr)]">
-            <div>
-              <div className="font-(family-name:--font-heading) text-xl font-bold">{siteName}</div>
-              {f.about && <p className={cx("mt-3 max-w-xs text-sm", muted(bg))}>{f.about}</p>}
+        {f.cta && (
+          <div className={cx("mb-12 flex flex-col gap-6 border-b pb-12 md:flex-row md:items-end md:justify-between", onColor(bg) ? "border-current/20" : "border-(--c-border)")}>
+            <div className="max-w-2xl font-(family-name:--font-heading) text-3xl leading-tight font-(--display-weight) md:text-5xl">{f.ctaHeading ?? siteName}</div>
+            <div className="flex flex-wrap items-center gap-4">
+              <Button ctx={ctx} url={f.cta.url} label={f.cta.label} bg={bg} />
+              {f.phone && (
+                <a href={`tel:${f.phone.replace(/[^+\d]/g, "")}`} className="text-lg font-semibold hover:underline">
+                  {f.phone}
+                </a>
+              )}
             </div>
+          </div>
+        )}
+        {s.variant === "columns" ? (
+          <div className="flex flex-col gap-12 lg:flex-row lg:gap-16">
+            <div className="lg:max-w-xs lg:shrink-0">
+              <div className="font-(family-name:--font-heading) text-2xl font-bold">{siteName}</div>
+              {f.about && <p className={cx("mt-3 text-sm leading-relaxed", muted(bg))}>{f.about}</p>}
+            </div>
+            <div className="grid flex-1 grid-cols-2 gap-x-8 gap-y-10 md:grid-cols-[repeat(auto-fit,minmax(10rem,1fr))]">
             {f.columns.map((c, i) => (
               <div key={i}>
                 <div className="mb-3 text-sm font-semibold uppercase tracking-wider">{c.title}</div>
@@ -384,11 +400,50 @@ export function Footer({ s, ctx, siteName }: Props<"footer"> & { siteName: strin
                 </ul>
               </div>
             ))}
+            {hasContact && (
+              <div className="col-span-2 md:col-span-1">
+                <div className="mb-3 text-sm font-semibold uppercase tracking-wider">Visit</div>
+                <ul className={cx("space-y-2 text-sm", muted(bg))}>
+                  {f.address && <li className="whitespace-pre-line">{f.address}</li>}
+                  {f.phone && (
+                    <li>
+                      <a href={`tel:${f.phone.replace(/[^+\d]/g, "")}`} className="hover:underline">
+                        {f.phone}
+                      </a>
+                    </li>
+                  )}
+                  {f.email && (
+                    <li>
+                      <a href={`mailto:${f.email}`} className="break-all hover:underline">
+                        {f.email}
+                      </a>
+                    </li>
+                  )}
+                </ul>
+              </div>
+            )}
+            {hours.length > 0 && (
+              <div className="col-span-2 md:col-span-1">
+                <div className="mb-3 text-sm font-semibold uppercase tracking-wider">Hours</div>
+                <ul className={cx("space-y-2 text-sm", muted(bg))}>
+                  {hours.map((h, i) => (
+                    <li key={i} className="flex justify-between gap-4">
+                      <span>{h.days}</span>
+                      <span className="text-right">{h.time}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            </div>
           </div>
         ) : (
           <div className="flex flex-col items-center gap-4 text-center">
             <div className="font-(family-name:--font-heading) text-xl font-bold">{siteName}</div>
             {f.about && <p className={cx("max-w-md text-sm", muted(bg))}>{f.about}</p>}
+            {hasContact && (
+              <p className={cx("text-sm", muted(bg))}>{[f.address?.replace(/\n/g, ", "), f.phone, f.email].filter(Boolean).join(" · ")}</p>
+            )}
           </div>
         )}
         {f.social.length > 0 && (

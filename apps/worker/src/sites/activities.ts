@@ -28,6 +28,7 @@ import {
 import { decryptSecret, encryptSecret, generatePassword } from "@acfb/shared/secret";
 import { ensureBucket, getObjectBytes } from "../storage";
 import { docker, run, sleep, wp } from "./exec";
+import { installGuards, markStagingChanged, relockLive } from "./guard";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
 const DATA = path.join(ROOT, "data");
@@ -214,20 +215,23 @@ export async function provisionEnvironment({ envId }: { envId: string }) {
 
 const PLUGIN_DIR = path.join(DATA, "wp-plugins");
 
-async function ensurePluginBundle(): Promise<string[]> {
+const BUNDLE = ["advanced-custom-fields-pro", "seo-by-rank-math", "safe-svg"];
+
+/** The platform plugin stack in data/wp-plugins (Composer). `force` fetches the newest versions. */
+async function ensurePluginBundle(force = false): Promise<string[]> {
   const key = process.env.ACF_PRO_KEY;
   if (!key) throw new Error("ACF Pro is required: add ACF_PRO_KEY to .env (then restart the worker) and retry the build.");
   mkdirSync(PLUGIN_DIR, { recursive: true });
   const src = readFileSync(path.join(ROOT, "wordpress/composer.json"), "utf8");
   const hash = createHash("sha256").update(src).digest("hex");
   const stamp = path.join(PLUGIN_DIR, ".installed");
-  if (!(existsSync(stamp) && readFileSync(stamp, "utf8") === hash && existsSync(path.join(PLUGIN_DIR, "plugins/advanced-custom-fields-pro")))) {
+  if (force || !(existsSync(stamp) && readFileSync(stamp, "utf8") === hash && existsSync(path.join(PLUGIN_DIR, "plugins/advanced-custom-fields-pro")))) {
     writeFileSync(path.join(PLUGIN_DIR, "composer.json"), src);
     const auth = JSON.stringify({ "http-basic": { "connect.advancedcustomfields.com": { username: key, password: `http://${BASE_DOMAIN}` } } });
     await run("composer", ["update", "--no-interaction", "--no-dev", "--no-progress", "--prefer-dist"], { cwd: PLUGIN_DIR, env: { COMPOSER_AUTH: auth }, timeoutMs: 600_000, secrets: [key] });
     writeFileSync(stamp, hash);
   }
-  return ["advanced-custom-fields-pro", "seo-by-rank-math", "safe-svg"];
+  return BUNDLE;
 }
 
 export async function installPlugins({ envId }: { envId: string }) {
@@ -248,6 +252,8 @@ export async function installPlugins({ envId }: { envId: string }) {
   await wp(env.containerName, ["option", "update", "rank_math_wizard_completed", "1"]).catch(() => undefined);
   // Without this Rank Math prints no SEO tags at all (found by QA: "missing meta description").
   await wp(env.containerName, ["option", "update", "rank_math_registration_skip", "1"]).catch(() => undefined);
+  // One-click login + lock (live read-only, no automatic updates).
+  await installGuards(env.containerName, env.name);
   await setStep(envId, null, "plugins");
 }
 
@@ -329,7 +335,8 @@ export async function importContent({ envId, designId }: { envId: string; design
     await wp(env.containerName, ["rewrite", "flush", "--hard"]);
     await wp(env.containerName, ["cache", "flush"]).catch(() => undefined);
 
-    await db.update(siteEnvironments).set({ designId, lastBuiltAt: new Date() }).where(eq(siteEnvironments.id, envId));
+    // WordPress now holds exactly this design: future WP-edit syncs diff against its payload.
+    await db.update(siteEnvironments).set({ designId, lastBuiltAt: new Date(), wpBaseline: null }).where(eq(siteEnvironments.id, envId));
     await setStep(envId, null, "content");
     return { pages: payload.pages.length, media: Object.keys(media).length };
   } finally {
@@ -440,6 +447,7 @@ export async function takeSnapshot(input: { envId: string; reason: (typeof snaps
         resticSnapshotId: summary.snapshot_id,
         themeCommit: env.themeCommit,
         designId: env.designId,
+        wpBaseline: env.wpBaseline,
         sizeBytes: Math.min(2_000_000_000, Number(summary.total_bytes_processed ?? 0)),
         note: input.note ?? null,
         createdBy: input.actorId ?? null,
@@ -473,8 +481,15 @@ export async function restoreSnapshot({ snapshotId }: { snapshotId: string }): P
     await docker(["cp", path.join(root, "wp-content"), `${env.containerName}:/var/www/html/wp-content`]);
     await chownWpContent(env.containerName);
     await wp(env.containerName, ["cache", "flush"]).catch(() => undefined);
+    // Older snapshots may predate the guards; live always comes back locked.
+    if (env.name === "live") await relockLive(env);
+    else {
+      await installGuards(env.containerName, env.name);
+      await markStagingChanged(env.containerName); // staging now differs from what was published
+    }
 
-    await db.update(siteEnvironments).set({ themeCommit: snap.themeCommit, designId: snap.designId }).where(eq(siteEnvironments.id, env.id));
+    // WordPress is back to the snapshot: so is the WP-edit baseline (null for older snapshots).
+    await db.update(siteEnvironments).set({ themeCommit: snap.themeCommit, designId: snap.designId, wpBaseline: snap.wpBaseline ?? null }).where(eq(siteEnvironments.id, env.id));
     await setStep(env.id, null);
     return { designId: snap.designId };
   } finally {
@@ -541,45 +556,106 @@ async function stagingAndLive(projectId: string) {
 }
 
 /**
- * Copies staging → live: database (URLs rewritten), wp-content (theme, plugins,
- * uploads), ACF license; then opens live to search engines. Live must be provisioned.
+ * Copies staging → live: the database (loaded beside live, prepared, then swapped in atomically)
+ * and only the changed wp-content files; ACF license; opens live to search engines. Live must be provisioned.
  */
-export async function promoteToLive({ projectId }: { projectId: string }): Promise<{ designId: string | null }> {
+export async function promoteToLive({ projectId }: { projectId: string }): Promise<{ designId: string | null; files: { copied: number; removed: number } }> {
   const { staging, live } = await stagingAndLive(projectId);
-  const tmp = path.join(os.tmpdir(), `acfb-promote-${randomUUID()}`);
-  mkdirSync(tmp, { recursive: true });
-  try {
-    await setStep(live.id, "Copying database from staging");
-    const { stdout: dump } = await docker(["exec", "-e", `MYSQL_PWD=${ROOT_PW()}`, MARIADB, "mariadb-dump", "-uroot", "--single-transaction", "--routines", staging.dbName], { secrets: [ROOT_PW()] });
-    const q = live.dbName.replace(/[^a-zA-Z0-9_]/g, "");
-    await mariadb(`DROP DATABASE IF EXISTS \`${q}\`; CREATE DATABASE \`${q}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;`);
-    await docker(["exec", "-i", "-e", `MYSQL_PWD=${ROOT_PW()}`, MARIADB, "mariadb", "-uroot", q], { input: dump, secrets: [ROOT_PW()] });
+  // 1. Database: load staging's into a side database ("<live>_next") and prepare it there, while
+  //    live keeps serving the old one. Only the final swap touches live (one atomic RENAME).
+  const q = live.dbName.replace(/[^a-zA-Z0-9_]/g, "");
+  const next = `${q}_next`.slice(0, 64);
+  const old = `${q}_old`.slice(0, 64);
+  const user = live.dbUser.replace(/[^a-zA-Z0-9_]/g, "");
+  await setStep(live.id, "Copying database from staging");
+  const { stdout: dump } = await docker(["exec", "-e", `MYSQL_PWD=${ROOT_PW()}`, MARIADB, "mariadb-dump", "-uroot", "--single-transaction", "--routines", staging.dbName], { secrets: [ROOT_PW()], timeoutMs: 900_000 });
+  await mariadb(`DROP DATABASE IF EXISTS \`${next}\`; CREATE DATABASE \`${next}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci; GRANT ALL PRIVILEGES ON \`${next}\`.* TO '${user}'@'%'; FLUSH PRIVILEGES;`);
+  await docker(["exec", "-i", "-e", `MYSQL_PWD=${ROOT_PW()}`, MARIADB, "mariadb", "-uroot", next], { input: dump, secrets: [ROOT_PW()], timeoutMs: 900_000 });
 
-    await setStep(live.id, "Copying theme, plugins and media");
-    await docker(["cp", `${staging.containerName}:/var/www/html/wp-content`, path.join(tmp, "wp-content")]);
-    await docker(["exec", "-u", "root", live.containerName, "rm", "-rf", "/var/www/html/wp-content"]);
-    await docker(["cp", path.join(tmp, "wp-content"), `${live.containerName}:/var/www/html/wp-content`]);
-    await chownWpContent(live.containerName);
+  // 2. Files: only what changed (a text fix copies a few files, not every photo).
+  await setStep(live.id, "Copying changed files");
+  const files = await syncWpContent(staging.containerName, live.containerName);
 
-    await setStep(live.id, "Switching URLs to the live domain");
-    await wp(live.containerName, ["search-replace", staging.url, live.url, "--all-tables", "--skip-columns=guid", "--quiet"]);
-    await wp(live.containerName, ["search-replace", staging.host, live.host, "--all-tables", "--skip-columns=guid", "--quiet"]);
-    if (process.env.ACF_PRO_KEY) {
-      await wp(live.containerName, ["config", "set", "ACF_PRO_LICENSE", process.env.ACF_PRO_KEY, "--type=constant"], { secrets: [process.env.ACF_PRO_KEY] });
-    }
-    await wp(live.containerName, ["option", "update", "blog_public", "1"]);
-    await wp(live.containerName, ["rewrite", "flush", "--hard"]);
-    await wp(live.containerName, ["cache", "flush"]).catch(() => undefined);
+  // 3. Prepare the new database (WP-CLI pointed at it): live URLs, sign-outs, search engines, lock.
+  await setStep(live.id, "Preparing the new version");
+  const onNext = (args: string[]) => docker(["exec", "-u", "www-data", "-e", `WORDPRESS_DB_NAME=${next}`, live.containerName, "wp", "--path=/var/www/html", ...args], { timeoutMs: 900_000 });
+  await onNext(["search-replace", staging.url, live.url, "--all-tables", "--skip-columns=guid", "--quiet"]);
+  await onNext(["search-replace", staging.host, live.host, "--all-tables", "--skip-columns=guid", "--quiet"]);
+  // The copied database carries staging's WordPress logins (and any pending one-click login
+  // links): sign everyone out so staging sessions never count on live.
+  await onNext([
+    "eval",
+    "WP_Session_Tokens::destroy_all_for_all_users(); global $wpdb; $wpdb->query(\"DELETE FROM {$wpdb->options} WHERE option_name LIKE '\\\\_transient\\\\_%acfb\\\\_login\\\\_%'\");",
+  ]);
+  await onNext(["option", "update", "blog_public", "1"]);
+  await onNext(["option", "delete", "acfb_unlock_until"]).catch(() => undefined);
 
-    await db
-      .update(siteEnvironments)
-      .set({ designId: staging.designId, themeCommit: staging.themeCommit, media: staging.media, lastBuiltAt: new Date(), steps: [...new Set([...live.steps, "plugins", "theme", "content", "promoted"])] })
-      .where(eq(siteEnvironments.id, live.id));
-    await setStep(live.id, null);
-    return { designId: staging.designId };
-  } finally {
-    rmSync(tmp, { recursive: true, force: true });
+  // 4. Swap: live's tables move out and the new ones move in, in one atomic statement.
+  await setStep(live.id, "Switching live to the new version");
+  const tables = async (dbName: string) => {
+    const { stdout } = await docker(
+      ["exec", "-e", `MYSQL_PWD=${ROOT_PW()}`, MARIADB, "mariadb", "-uroot", "-N", "-B", "-e", `SELECT table_name FROM information_schema.tables WHERE table_schema = '${dbName}' AND table_type = 'BASE TABLE'`],
+      { secrets: [ROOT_PW()] },
+    );
+    return stdout.split("\n").map((t) => t.trim()).filter((t) => /^[A-Za-z0-9_]+$/.test(t));
+  };
+  const [liveTables, nextTables] = [await tables(q), await tables(next)];
+  if (!nextTables.length) throw new Error("The copied database is empty");
+  const moves = [...liveTables.map((t) => `\`${q}\`.\`${t}\` TO \`${old}\`.\`${t}\``), ...nextTables.map((t) => `\`${next}\`.\`${t}\` TO \`${q}\`.\`${t}\``)];
+  await mariadb(`DROP DATABASE IF EXISTS \`${old}\`; CREATE DATABASE \`${old}\`; RENAME TABLE ${moves.join(", ")}; DROP DATABASE \`${old}\`; DROP DATABASE \`${next}\`;`);
+
+  if (process.env.ACF_PRO_KEY) {
+    await wp(live.containerName, ["config", "set", "ACF_PRO_LICENSE", process.env.ACF_PRO_KEY, "--type=constant"], { secrets: [process.env.ACF_PRO_KEY] });
   }
+  // The copied wp-content has staging's mu-plugins: make sure live is locked again.
+  await setStep(live.id, "Locking live wp-admin");
+  await relockLive(live);
+  await wp(live.containerName, ["rewrite", "flush", "--hard"]);
+  await wp(live.containerName, ["cache", "flush"]).catch(() => undefined);
+
+  await db
+    .update(siteEnvironments)
+    .set({ designId: staging.designId, wpBaseline: staging.wpBaseline, themeCommit: staging.themeCommit, media: staging.media, lastBuiltAt: new Date(), steps: [...new Set([...live.steps, "plugins", "theme", "content", "promoted"])] })
+    .where(eq(siteEnvironments.id, live.id));
+  await setStep(live.id, null);
+  return { designId: staging.designId, files };
+}
+
+/** md5 of every file in wp-content (path → hash). Caches and WP's upgrade scratch space are skipped. */
+async function wpContentManifest(container: string): Promise<Map<string, string>> {
+  const { stdout } = await docker(
+    ["exec", container, "sh", "-c", "cd /var/www/html && find wp-content -type f ! -path 'wp-content/cache/*' ! -path 'wp-content/upgrade/*' -print0 | xargs -0 -r md5sum"],
+    { timeoutMs: 900_000 },
+  );
+  const out = new Map<string, string>();
+  for (const line of stdout.split("\n")) {
+    const m = /^([0-9a-f]{32}) {2}(wp-content\/.+)$/.exec(line); // names md5sum had to escape (newlines…) are skipped
+    if (m) out.set(m[2]!, m[1]!);
+  }
+  return out;
+}
+
+/**
+ * Makes live's wp-content match staging's by copying only new/changed files and deleting files
+ * staging no longer has. Unchanged photos are never copied again, so big sites publish fast.
+ */
+async function syncWpContent(from: string, to: string): Promise<{ copied: number; removed: number }> {
+  for (const c of [from, to]) if (!/^[a-z0-9_.-]+$/.test(c)) throw new Error(`Bad container name: ${c}`);
+  const [src, dst] = [await wpContentManifest(from), await wpContentManifest(to)];
+  const changed = [...src].filter(([p, h]) => dst.get(p) !== h).map(([p]) => p);
+  const removed = [...dst.keys()].filter((p) => !src.has(p));
+  if (changed.length) {
+    // tar stream straight from staging into live; the file list comes in on stdin (NUL-separated).
+    await run("bash", ["-c", `set -o pipefail; docker exec -i ${from} tar -C /var/www/html --null -T - -cf - | docker exec -i -u www-data ${to} tar -C /var/www/html -xf -`], {
+      input: changed.join("\0") + "\0",
+      timeoutMs: 1_800_000,
+    });
+  }
+  if (removed.length) {
+    await docker(["exec", "-i", "-u", "www-data", to, "sh", "-c", "cd /var/www/html && xargs -0 -r rm -f --"], { input: removed.join("\0") + "\0", timeoutMs: 600_000 });
+    await docker(["exec", "-u", "www-data", to, "sh", "-c", "cd /var/www/html && find wp-content -mindepth 2 -type d -empty -delete"]).catch(() => undefined);
+  }
+  return { copied: changed.length, removed: removed.length };
 }
 
 export async function setProjectLiveSite({ projectId, status }: { projectId: string; status: Site["status"] }) {
@@ -592,4 +668,49 @@ export async function siteEnvIds({ projectId }: { projectId: string }): Promise<
   if (!site) throw new Error("No site");
   const all = await db.query.siteEnvironments.findMany({ where: eq(siteEnvironments.siteId, site.id) });
   return { stagingId: all.find((e) => e.name === "staging")!.id, liveId: all.find((e) => e.name === "live")?.id ?? null };
+}
+
+/* ---------------- Plugin updates (staging only) ---------------- */
+
+type PluginRow = { name: string; version: string; status: string; update?: string };
+
+async function pluginList(container: string): Promise<PluginRow[]> {
+  const { stdout } = await wp(container, ["plugin", "list", "--format=json", "--fields=name,version,status,update"]);
+  return JSON.parse(stdout || "[]") as PluginRow[];
+}
+
+/**
+ * Updates the plugins on staging (live is locked and never updates by itself): the platform stack
+ * from Composer (newest versions, also used by later builds) and any other plugin from wordpress.org.
+ * The workflow snapshots staging first, checks the site after and restores it if it broke.
+ */
+export async function updateStagingPlugins({ projectId }: { projectId: string }): Promise<{ changes: string[]; warnings: string[] }> {
+  const site = await db.query.sites.findFirst({ where: eq(sites.projectId, projectId) });
+  const staging = site ? await db.query.siteEnvironments.findFirst({ where: and(eq(siteEnvironments.siteId, site.id), eq(siteEnvironments.name, "staging")) }) : undefined;
+  if (!staging) throw new Error("No staging site");
+  await setStep(staging.id, "Updating plugins");
+  const before = await pluginList(staging.containerName);
+  const warnings: string[] = [];
+
+  const bundle = await ensurePluginBundle(true);
+  for (const p of bundle) {
+    await docker(["exec", "-u", "root", staging.containerName, "rm", "-rf", `/var/www/html/wp-content/plugins/${p}`]);
+    await docker(["cp", path.join(PLUGIN_DIR, "plugins", p), `${staging.containerName}:/var/www/html/wp-content/plugins/${p}`]);
+  }
+  await chownWpContent(staging.containerName, "wp-content/plugins");
+  const others = before.filter((p) => !bundle.includes(p.name) && p.status !== "must-use" && p.status !== "dropin" && p.update === "available").map((p) => p.name);
+  if (others.length) {
+    await wp(staging.containerName, ["plugin", "update", ...others]).catch((e: Error) => warnings.push(`Some plugins could not be updated: ${e.message.slice(0, 200)}`));
+  }
+  await wp(staging.containerName, ["core", "update-db"]).catch(() => undefined);
+  await installGuards(staging.containerName, "staging");
+  await wp(staging.containerName, ["cache", "flush"]).catch(() => undefined);
+
+  const after = await pluginList(staging.containerName);
+  const changes = after
+    .map((a) => ({ a, b: before.find((b) => b.name === a.name) }))
+    .filter(({ a, b }) => b && b.version !== a.version)
+    .map(({ a, b }) => `${a.name} ${b!.version} → ${a.version}`);
+  await setStep(staging.id, null);
+  return { changes, warnings };
 }
