@@ -3,7 +3,8 @@
 import { randomBytes } from "node:crypto";
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import { clients, db, eq, formSubmissions, projects, user, withDbContext, writeAudit } from "@acfb/db";
+import { clients, db, eq, formSubmissions, projects, sql, user, withDbContext, writeAudit } from "@acfb/db";
+import { clientPath } from "@/lib/ids";
 import { buildFormTemplate, canSubmit, computeCompleteness, INDUSTRIES, type Answers } from "@acfb/industries";
 import { auth } from "@/lib/auth";
 import { getDraft } from "@/lib/forms";
@@ -31,7 +32,7 @@ export async function startIntake(orgSlug: string, _prev: StartState, formData: 
   const parsed = startInput.safeParse(Object.fromEntries(formData));
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Check the form" };
   const { businessName, contactName, email, phone, website } = parsed.data;
-  if (website) redirect(`/start/${org.slug}`); // bot: pretend it worked
+  if (website) redirect(`/start/${org.pid}`); // bot: pretend it worked
   if (!(await allowStart())) return { error: "Too many forms started from this network. Please try again in an hour." };
 
   const existing = await db.query.user.findFirst({ columns: { id: true }, where: eq(user.email, email) });
@@ -39,7 +40,7 @@ export async function startIntake(orgSlug: string, _prev: StartState, formData: 
 
   const ip = await clientIp();
   const projectId = await withDbContext({ orgId: org.id }, async () => {
-    const [c] = await db.insert(clients).values({ organizationId: org.id, businessName, contactName, contactEmail: email, contactPhone: phone || null }).returning();
+    const [c] = await db.insert(clients).values({ organizationId: org.id, businessName, contactName, contactEmail: email, contactPhone: phone || null, source: "cc_form" }).returning();
     const [p] = await db.insert(projects).values({ organizationId: org.id, clientId: c!.id, name: businessName, status: "draft" }).returning();
     await db.insert(formSubmissions).values({
       projectId: p!.id,
@@ -58,6 +59,13 @@ export async function startIntake(orgSlug: string, _prev: StartState, formData: 
       after: { name: businessName },
       meta: { source: "public_form", contactName, contactEmail: email, ip },
     });
+    // New lead: tell the partner's team (optional, Partner settings → Public CC form).
+    const s = await db.query.organizations.findFirst({ columns: { settings: true }, where: (o, { eq: e }) => e(o.id, org.id) });
+    if (readIntakeSettings(s?.settings).notifyOnStart) {
+      await db.execute(
+        sql`select acfb_notify_staff('lead.started', ${`New lead: ${businessName}`}, ${`${contactName} started the CC form (order ${p!.orderId}).`}, ${clientPath(org.pid, c!.agId)})`,
+      );
+    }
     return p!.id;
   });
   await startProjectWorkflow(projectId);
@@ -67,9 +75,9 @@ export async function startIntake(orgSlug: string, _prev: StartState, formData: 
   await sendEmail({
     to: email,
     subject: `Continue your website form — ${org.name}`,
-    text: `Hi ${contactName},\n\nThanks for starting your website with ${org.name}. Your answers save automatically.\nTo continue later (on any device), open:\n\n${APP_URL}/start/${org.slug}/continue?g=${encodeURIComponent(grant)}\n\nThe link works for 30 days. Keep it private: anyone with it can edit your form.`,
+    text: `Hi ${contactName},\n\nThanks for starting your website with ${org.name}. Your answers save automatically.\nTo continue later (on any device), open:\n\n${APP_URL}/start/${org.pid}/continue?g=${encodeURIComponent(grant)}\n\nThe link works for 30 days. Keep it private: anyone with it can edit your form.`,
   }).catch(() => undefined);
-  redirect(`/start/${org.slug}`);
+  redirect(`/start/${org.pid}`);
 }
 
 const answersSchema = z.record(z.string(), z.unknown());
@@ -177,5 +185,5 @@ export async function guestSubmit(projectId: string): Promise<{ ok: false; error
   // Email: set your password (Better Auth reset flow; the link lands on /reset-password).
   await auth.api.requestPasswordReset({ body: { email: c.contactEmail, redirectTo: `${APP_URL}/reset-password?welcome=1` } }).catch(() => undefined);
   await clearGrantCookie();
-  return { ok: true, next: `/start/${org.slug}/done` };
+  return { ok: true, next: `/start/${org.pid}/done` };
 }
